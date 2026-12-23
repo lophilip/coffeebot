@@ -17,10 +17,19 @@ def edited(tmp_path, file, old, new):
 
 def test_defaults_match_what_was_agreed():
     p, s = load_personality(), load_settings()
-    assert (p.name, p.voice, p.speed, p.sighs) == ("coffeebot", "am_onyx", 0.9, True)
+    assert (p.name, p.voice, p.speed) == ("coffeebot", "am_onyx", 0.9)
     assert p.face_excuse == "Eguana is on a budget and couldn't afford a better computer."
     assert "\n" not in p.description and "degrading task" in p.description
     assert not s.require_coffee_machine and s.linger_seconds == 2 and s.keurig_region is None
+
+
+@pytest.mark.parametrize("value,expect", [("yes", True), ("no", False)])
+def test_sighs_can_be_on_or_off(tmp_path, value, expect):
+    path = tmp_path / "personality.ini"
+    text, changed = re.subn(r"(?m)^sighs =.*$", f"sighs = {value}", (ROOT / "personality.ini").read_text())
+    assert changed == 1  # whichever way the owner has it set
+    path.write_text(text)
+    assert load_personality(path).sighs is expect
 
 
 @pytest.mark.parametrize("old,new,expect", [

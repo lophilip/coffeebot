@@ -1,5 +1,6 @@
 import asyncio
 import time
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -70,6 +71,18 @@ async def test_voice_order_mute_and_errors(voice):
     with pytest.raises(BrainUnavailable):
         await asyncio.wait_for(voice.say(lines("d", then=BrainUnavailable("x")), shown.append, 0), 2)
     assert shown[-1] == "d"
+
+
+@pytest.mark.parametrize("sighs", [True, False])
+async def test_sighs_only_when_turned_on(voice, sighs):
+    voice.personality = replace(voice.personality, sighs=sighs)
+    sigh = [len(make_sigh())] if sighs else []
+    voice._sigh = make_sigh  # not a recording, whose length would vary
+    await voice.say(lines("a", "b"), lambda s: None, sigh_chance=1)
+    assert voice.played == [*sigh, 10, 10]  # at most one, before the first sentence
+    voice.played.clear()
+    await voice.sigh()
+    assert voice.played == sigh
 
 
 async def test_voice_can_be_cancelled(voice):
