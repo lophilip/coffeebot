@@ -1,0 +1,181 @@
+"""The one terminal screen: camera, conversation, stats and log."""
+from __future__ import annotations
+
+import cv2
+import numpy as np
+from rich.style import Style
+from rich.text import Text
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.widgets import Footer, Input, Static
+
+from .controller import Controller
+
+COLOURS = {"idle": "grey62", "watching": "yellow", "thinking": "cyan", "speaking": "green",
+           "listening": "magenta", "paused": "red"}
+
+
+def picture(frame: np.ndarray, columns: int, rows: int, machine=None) -> Text:
+    """Draw a frame with half-block characters: two pixels per character cell."""
+    h, w = frame.shape[:2]
+    scale = min(columns / w, rows * 2 / h)
+    cols, lines = max(int(w * scale), 1), max(int(h * scale) // 2, 1)
+    small = cv2.resize(frame, (cols, lines * 2), interpolation=cv2.INTER_AREA)[:, :, ::-1].copy()
+    if machine:
+        x0, y0 = int(machine[0] * cols), int(machine[1] * lines * 2)
+        x1, y1 = min(int(machine[2] * cols), cols - 1), min(int(machine[3] * lines * 2), lines * 2 - 1)
+        cv2.rectangle(small, (x0, y0), (x1, y1), (255, 170, 0), 1)
+    text = Text(no_wrap=True)
+    for y in range(lines):
+        for x in range(cols):
+            top, bottom = small[y * 2, x], small[y * 2 + 1, x]
+            text.append("▀", Style(color="#%02x%02x%02x" % tuple(top), bgcolor="#%02x%02x%02x" % tuple(bottom)))
+        if y < lines - 1:
+            text.append("\n")
+    return text
+
+
+def meter(level: float, width: int = 12) -> str:
+    """Microphone level on a decibel scale."""
+    db = 20 * np.log10(max(level, 1e-5))
+    filled = int(np.clip((db + 60) / 50, 0, 1) * width)
+    return "█" * filled + "░" * (width - filled)
+
+
+class CoffeebotApp(App):
+    CSS = """
+    #title { height: 1; background: $primary-darken-2; padding: 0 1; }
+    #left { width: 44; }
+    #camera { height: 16; border: round $primary; }
+    #stats { height: 1fr; border: round $primary; padding: 0 1; }
+    #right { width: 1fr; }
+    #talk { height: 1fr; border: round $accent; padding: 0 1; }
+    #log { height: 9; border: round $primary; padding: 0 1; }
+    """
+    BINDINGS = [
+        Binding("m", "mute", "Mute"), Binding("p", "pause", "Pause"), Binding("r", "reload", "Reload personality"),
+        Binding("k", "find", "Find Keurig"), Binding("q", "quit_bot", "Quit"),
+        # Letters go into the text box in --text mode, so these work there too.
+        Binding("f2", "mute", show=False), Binding("f3", "pause", show=False), Binding("f4", "reload", show=False),
+        Binding("ctrl+q", "quit_bot", show=False, priority=True),
+    ]
+
+    def __init__(self, controller: Controller, typing: bool = False):
+        super().__init__()
+        self.bot = controller
+        self._typing = typing
+        self._shown: tuple = ()
+        self._frame = None
+
+    def compose(self) -> ComposeResult:
+        yield Static(id="title")
+        with Horizontal():
+            with Vertical(id="left"):
+                yield Static(id="camera")
+                yield Static(id="stats")
+            with Vertical(id="right"):
+                with VerticalScroll(id="talk"):
+                    yield Static(id="captions")
+                yield Static(id="log")
+        if self._typing:
+            yield Input(placeholder="Type to talk, Enter to send. F2 mute, F3 pause, F4 reload, Ctrl+Q to quit")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        for name, title in (("camera", "CAMERA"), ("stats", "STATS"), ("talk", "CONVERSATION"), ("log", "LOG")):
+            self.query_one(f"#{name}").border_title = title
+        self.query_one("#talk").can_focus = False
+        if self._typing:
+            self.query_one(Input).focus()
+        self.run_worker(self.bot.run(), name="controller")
+        self.set_interval(0.15, self.refresh_screen)
+        self.refresh_screen()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if text := event.value.strip():
+            self.bot.on_heard(text)
+        event.input.value = ""
+
+    def action_mute(self) -> None:
+        self.bot.toggle_mute()
+
+    def action_pause(self) -> None:
+        self.bot.toggle_pause()
+
+    def action_reload(self) -> None:
+        self.bot.reload()
+
+    def action_find(self) -> None:
+        self.bot.find_machine()
+
+    async def action_quit_bot(self) -> None:
+        self.query_one("#title", Static).update(Text(" Clocking out..."))
+        await self.bot.shutdown()
+        self.exit()
+
+    def refresh_screen(self) -> None:
+        bot = self.bot
+        title = Text(f" {bot.personality.name.upper()}   ", "bold")
+        title.append(bot.personality.status[bot.state], f"bold {COLOURS[bot.state]}")
+        if bot.voice.muted:
+            title.append("   MUTED", "bold red")
+        self.query_one("#title", Static).update(title)
+        self._draw_camera()
+        self.query_one("#stats", Static).update(self._stats())
+        log = self.query_one("#log", Static)
+        rows = max(log.size.height, 1)
+        log.update(Text("\n".join(list(bot.log)[-rows:]), "grey70", no_wrap=True, overflow="ellipsis"))
+        self._draw_captions()
+
+    def _draw_camera(self) -> None:
+        panel = self.query_one("#camera", Static)
+        sight = self.bot.sight
+        if self.bot.paused or sight is None:
+            reason = "on a break" if self.bot.paused else \
+                "no camera" if not self.bot.camera else self.bot.problems.get("camera", "waiting for a picture")
+            panel.update(Text(reason, "grey50"))
+            self._frame = None
+        elif sight.frame is not self._frame and panel.size.width > 0:
+            self._frame = sight.frame
+            panel.update(picture(sight.frame, panel.size.width, panel.size.height, sight.machine))
+
+    def _draw_captions(self) -> None:
+        shown = tuple((c.who, c.text) for c in self.bot.captions)
+        if shown == self._shown:
+            return
+        self._shown = shown
+        text = Text()
+        for who, words in shown:
+            text.append(f"{who}: ", "bold magenta" if who == "You" else "bold green")
+            text.append(f"{words}\n\n")
+        self.query_one("#captions", Static).update(text)
+        talk = self.query_one("#talk", VerticalScroll)
+        talk.call_after_refresh(talk.scroll_end, animate=False)
+
+    def _stats(self) -> Text:
+        bot, memory, sight, scene = self.bot, self.bot.memory, self.bot.sight, self.bot.scene
+        rows = []
+        if bot.camera:
+            rows += [
+                ("person", f"yes {sight.person:.2f}" if sight and sight.person else "no"),
+                ("keurig", "in view" if bot.camera.machine else "not found"),
+                ("near it", "yes" if sight and sight.near else "no"),
+                ("mug", "yes" if (sight and sight.cup) or (scene and scene.holding_mug) else "no"),
+                ("making coffee", scene.making_coffee if scene else "-"),
+            ]
+        rows += [
+            ("coffees today", f"{memory.today('coffee'):.0f}"),
+            ("prevented", f"{memory.today('prevented'):.0f}"),
+            ("API today", f"${memory.today('usd'):.3f} of ${bot.settings.daily_limit_usd:.0f}"),
+        ]
+        if bot.microphone:
+            hearing = bot.microphone.enabled and not bot.paused
+            rows.append(("mic", meter(bot.microphone.level) if hearing else "off while speaking"))
+        text = Text()
+        for label, value in rows:
+            text.append(f"{label:<15}", "grey62")
+            text.append(f"{value}\n")
+        for problem in bot.problems.values():
+            text.append(f"! {problem}\n", "red")
+        return text

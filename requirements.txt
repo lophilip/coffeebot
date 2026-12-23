@@ -1,0 +1,8 @@
+anthropic>=1.0,<2
+faster-whisper>=1.1
+kokoro-onnx>=0.4
+onnxruntime
+opencv-python-headless
+numpy
+pydantic>=2
+textual>=1.0

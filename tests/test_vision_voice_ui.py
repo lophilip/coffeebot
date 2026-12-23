@@ -1,0 +1,127 @@
+import asyncio
+import time
+
+import numpy as np
+import pytest
+from conftest import FakeBrain, FakeDevice, FakeVoice, sight
+
+from coffeebot.brain import BrainUnavailable
+from coffeebot.controller import Caption, Controller
+from coffeebot.ui import CoffeebotApp, meter, picture
+from coffeebot.vision import Presence, crop_around, is_near, to_jpeg
+from coffeebot.voice import Voice, make_sigh
+
+MACHINE = (0.5, 0.5, 0.6, 0.65)
+
+
+def test_near():
+    assert is_near([(0.42, 0.2, 0.48, 1)], MACHINE)
+    assert not is_near([(0.0, 0.2, 0.3, 1)], MACHINE)
+    assert is_near([(0.0, 0.2, 0.3, 1)], None) and not is_near([(0, 0.5, 0.1, 0.6)], None)
+
+
+def test_presence_ignores_flicker():
+    p = Presence(grace=2)
+    for t, seen in [(0, 1), (1, 0), (2, 1), (3, 0)]:
+        p.update(bool(seen), t)
+    assert p.seconds(3) == 3
+    p.update(False, 4.5)
+    assert p.seconds(5) == 0
+
+
+def test_pictures_for_claude():
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    data, w, h = to_jpeg(frame)
+    assert (w, h) == (1280, 720) and data[:2] == b"\xff\xd8"
+    crop = crop_around(frame, MACHINE)
+    assert 0 < crop.shape[1] < 1920 and crop_around(frame, None) is frame
+    assert crop_around(frame, (0.95, 0.95, 1, 1)).size
+
+
+async def lines(*texts, then=None):
+    for t in texts:
+        yield t
+    if then:
+        raise then
+
+
+@pytest.fixture
+def voice(personality, monkeypatch):
+    v = Voice(personality)
+    v.played = []
+    monkeypatch.setattr(v, "synthesise", lambda text: np.zeros(10, np.float32))
+
+    async def play(audio):
+        v.played.append(len(audio))
+        await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(v, "_play", play)
+    yield v
+    v.close()
+
+
+async def test_voice_order_mute_and_errors(voice):
+    shown = []
+    await voice.say(lines("a", "b"), shown.append, sigh_chance=0)
+    assert shown == ["a", "b"] and voice.played == [10, 10]
+    voice.muted = True
+    await voice.say(lines("c"), shown.append, sigh_chance=0)
+    assert shown[-1] == "c" and len(voice.played) == 2
+    with pytest.raises(BrainUnavailable):
+        await asyncio.wait_for(voice.say(lines("d", then=BrainUnavailable("x")), shown.append, 0), 2)
+    assert shown[-1] == "d"
+
+
+async def test_voice_can_be_cancelled(voice):
+    task = asyncio.create_task(voice.say(lines(*"abcdefgh"), lambda s: None, 0))
+    await asyncio.sleep(0.02)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 2)
+    assert len(voice.played) < 8
+
+
+def test_sigh_is_quiet_and_short():
+    s = make_sigh(seed=1)
+    assert 0.1 < np.abs(s).max() <= 0.2 and len(s) < 2 * 24000 and np.isfinite(s).all()
+
+
+def test_picture_and_meter():
+    text = picture(np.zeros((720, 1280, 3), np.uint8), 42, 14, MACHINE)
+    rows = text.plain.split("\n")
+    assert len(rows) <= 14 and {len(r) for r in rows} == {len(rows[0])} and len(rows[0]) <= 42
+    assert meter(0) == "░" * 12 and meter(1) == "█" * 12
+
+
+async def test_screen_shows_everything(settings, personality, memory):
+    bot = Controller(settings, personality, FakeBrain(), FakeVoice(), memory, FakeDevice(), FakeDevice())
+    app = CoffeebotApp(bot)
+    async with app.run_test(size=(120, 40)) as pilot:
+        bot.on_sight(sight(machine=MACHINE))
+        bot.captions.append(Caption("You", "I like [brackets] and [/bold]"))
+        await pilot.pause(0.5)
+        assert "[brackets] and [/bold]" in str(app.query_one("#captions").render())
+        assert "yes 0.90" in str(app.query_one("#stats").render())
+        await pilot.press("m")
+        await pilot.pause(0.3)
+        assert bot.voice.muted and "MUTED" in str(app.query_one("#title").render())
+        await pilot.press("p")
+        await pilot.pause(0.3)
+        assert bot.paused and "ON BREAK" in str(app.query_one("#title").render())
+        await pilot.press("q")
+        await pilot.pause(0.2)
+
+
+async def test_typing_mode(settings, personality, memory):
+    bot = Controller(settings, personality, FakeBrain(), FakeVoice(), memory, always_addressed=True)
+    app = CoffeebotApp(bot, typing=True)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.press(*"hi mr q", "enter")
+        for _ in range(20):
+            await pilot.pause(0.05)
+            if bot.voice.said:
+                break
+        assert bot.brain.messages == ["Heard: hi mr q"] and bot.voice.said == ["Fine.", "Whatever."]
+        started = time.monotonic()
+        await pilot.press("ctrl+q")
+        assert time.monotonic() - started < 5

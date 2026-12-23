@@ -1,0 +1,85 @@
+import re
+from datetime import datetime
+
+import pytest
+
+from coffeebot.config import ROOT, ConfigError, load_personality, load_settings
+from coffeebot.memory import Memory
+
+
+def edited(tmp_path, file, old, new):
+    text = re.sub(r"(?m)^(api_key) =.*$", r"\1 =", (ROOT / file).read_text())  # leave any real key behind
+    assert old in text
+    path = tmp_path / file
+    path.write_text(text.replace(old, new))
+    return path
+
+
+def test_defaults_match_what_was_agreed():
+    p, s = load_personality(), load_settings()
+    assert (p.name, p.voice, p.speed, p.sighs) == ("coffeebot", "am_onyx", 0.9, True)
+    assert p.face_excuse == "Eguana is on a budget and couldn't afford a better computer."
+    assert "\n" not in p.description and "degrading task" in p.description
+    assert not s.require_coffee_machine and s.linger_seconds == 4 and s.keurig_region is None
+
+
+@pytest.mark.parametrize("old,new,expect", [
+    ("linger_seconds = 4", "linger_seconds = soon", "linger_seconds should be a number"),
+    ("require_coffee_machine = no", "require_coffee_machine = maybe", "should be yes or no"),
+    ("keurig_region =", "keurig_region = 0.5, 0.5, 0.9, 0.1", "inside the picture"),
+    ("keurig_region =", "keurig_region = 1,2", "four numbers"),
+    ("chat_effort = low", "chat_effort = heroic", "should be one of"),
+    ("[camera]", "[camera", "can't be read"),
+])
+def test_bad_settings_name_the_problem(tmp_path, old, new, expect):
+    with pytest.raises(ConfigError, match=expect):
+        load_settings(edited(tmp_path, "settings.ini", old, new))
+
+
+def test_url_and_api_key(tmp_path):
+    s = load_settings(edited(tmp_path, "settings.ini", "[ai]", "[ai]"))  # a copy without the real key
+    assert s.url == "https://api.anthropic.com" and s.api_key is None
+    path = edited(tmp_path, "settings.ini", "url = https://api.anthropic.com", "url = http://localhost:8080/v1/")
+    path.write_text(path.read_text().replace("api_key =", "api_key = sk-test-1"))
+    s = load_settings(path)
+    assert (s.url, s.api_key) == ("http://localhost:8080/v1", "sk-test-1") and "sk-test-1" not in repr(s)
+    assert load_settings(edited(tmp_path, "settings.ini", "url = https://api.anthropic.com", "url =")).url is None
+
+
+@pytest.mark.parametrize("old,new,expect", [
+    ("url = https://api.anthropic.com", "url = api.anthropic.com", "url should be a web address"),
+    ("api_key =", 'api_key = "sk-secret"', "api_key should hold only the key"),
+])
+def test_bad_url_or_key(tmp_path, old, new, expect):
+    with pytest.raises(ConfigError, match=expect) as e:
+        load_settings(edited(tmp_path, "settings.ini", old, new))
+    assert "sk-secret" not in str(e.value)
+
+
+def test_special_characters_are_fine(tmp_path):
+    path = edited(tmp_path, "personality.ini", "couldn't afford", "is 100% broke; couldn't # afford")
+    assert "100% broke; couldn't # afford" in load_personality(path).face_excuse
+
+
+def test_missing_file(tmp_path):
+    with pytest.raises(ConfigError, match="missing"):
+        load_personality(tmp_path / "personality.ini")
+
+
+def test_memory_survives_restart_and_totals_reset_daily(tmp_path):
+    now = [datetime(2026, 12, 21, 9, 30)]
+    db = tmp_path / "sub" / "memory.db"
+    m = Memory(db, clock=lambda: now[0])
+    m.add_note("Dave promised to quit.", ["Dave"])
+    m.add_note("Someone asked about black holes.", [])
+    m.add("coffee"), m.add("coffee"), m.add("usd", 0.25)
+    m.close()
+
+    m = Memory(db, clock=lambda: now[0])
+    assert m.recent_notes() == ["2026-12-21 09:30 [Dave] Dave promised to quit.",
+                                "2026-12-21 09:30 [no name given] Someone asked about black holes."]
+    assert m.recent_notes(1)[0].endswith("black holes.")
+    assert (m.today("coffee"), m.today("usd"), m.today("prevented")) == (2, 0.25, 0)
+    now[0] = datetime(2026, 12, 22, 9, 0)
+    assert m.today("coffee") == 0
+    m.close()

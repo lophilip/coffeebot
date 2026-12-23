@@ -1,0 +1,4 @@
+# Only for a machine with an NVIDIA GPU (gaming2). Gives faster-whisper its CUDA libraries.
+-r requirements.txt
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*
