@@ -56,6 +56,10 @@ class Memory:
         ).fetchone()
         return row[0] if row else 0.0
 
+    def total(self, kind: str) -> float:
+        """The sum over every day so far."""
+        return self._db.execute("SELECT COALESCE(SUM(value), 0.0) FROM totals WHERE kind = ?", (kind,)).fetchone()[0]
+
     def _today(self) -> str:
         return self._clock().strftime("%Y-%m-%d")
 

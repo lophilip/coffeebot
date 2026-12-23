@@ -1,4 +1,5 @@
 """Runs the real Anthropic SDK against a pretend server, to check what is actually sent."""
+import base64
 import json
 from dataclasses import replace
 
@@ -7,6 +8,7 @@ import httpx2
 import pytest
 
 from coffeebot.brain import Brain, BrainUnavailable, clean_for_speech, sentences
+from coffeebot.config import ROOT
 
 
 async def chunks(*parts):
@@ -98,6 +100,15 @@ async def test_conversation_request_and_history(brain, server, memory):
     assert memory.today("usd") == pytest.approx(2 * 0.006)
 
 
+async def test_it_knows_how_it_was_built(brain, server, settings, personality):
+    await say(brain.start_conversation(), "Heard: how were you programmed?")
+    system = server.requests[0][1]["system"]
+    for file in (ROOT / "coffeebot").glob("*.py"):
+        assert file.name == "__init__.py" or f"- {file.name}: " in system, f"about.py doesn't mention {file.name}"
+    assert settings.chat_model in system and settings.vision_model in system and settings.cpu_model in system
+    assert "singularity" in personality.limits_excuse and personality.limits_excuse in system
+
+
 async def test_failed_turn_is_left_out_of_history(brain, server):
     talk = brain.start_conversation()
     server.fail = (400, "Your credit balance is too low to access the Anthropic API.")
@@ -121,18 +132,14 @@ async def test_refusal(brain, server):
         await say(brain.start_conversation(), "hi")
 
 
-async def test_daily_limit_stops_calls(brain, server, memory, settings):
-    memory.add("usd", settings.daily_limit_usd)
-    with pytest.raises(BrainUnavailable) as e:
-        await say(brain.start_conversation(), "hi")
-    assert e.value.over_budget
-    with pytest.raises(BrainUnavailable):
-        await brain.check_scene(b"jpeg")
-    assert server.requests == []
+async def test_spending_never_stops_calls(brain, server, memory):
+    memory.add("usd", 1_000_000)
+    assert await say(brain.start_conversation(), "hi")
+    assert len(server.requests) == 1
 
 
 async def test_image_check_and_notes(brain, server):
-    server.text = json.dumps({"making_coffee": "yes", "holding_mug": True, "description": "Loading a pod."})
+    server.text = json.dumps({"making_coffee": "yes", "holding_mug": True, "description": "Loading a pod.", "room": ""})
     scene = await brain.check_scene(b"jpeg")
     assert scene.making_coffee == "yes" and scene.holding_mug
     body = server.requests[0][1]
@@ -146,6 +153,16 @@ async def test_image_check_and_notes(brain, server):
     server.text = "not json"
     with pytest.raises(BrainUnavailable):
         await brain.check_scene(b"jpeg")
+
+
+async def test_room_photo_follows_the_machine_photo(brain, server):
+    server.text = json.dumps({"making_coffee": "no", "holding_mug": False, "description": "Waiting.",
+                              "room": "a wilting plant"})
+    assert (await brain.check_scene(b"machine", b"room")).room == "a wilting plant"
+    await brain.check_scene(b"machine")
+    sent = [[base64.b64decode(c["source"]["data"]) for c in body["messages"][0]["content"] if c["type"] == "image"]
+            for _, body in server.requests]
+    assert sent == [[b"machine", b"room"], [b"machine"]]
 
 
 @pytest.mark.parametrize("where", ["HOME", "ANTHROPIC_CONFIG_DIR"])

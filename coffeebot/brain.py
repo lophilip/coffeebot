@@ -10,6 +10,7 @@ from typing import Literal
 import anthropic
 from pydantic import BaseModel, Field
 
+from .about import how_it_works
 from .config import Personality, Settings
 from .memory import Memory
 
@@ -19,21 +20,18 @@ PRICES = {
     "claude-sonnet-5-5": (2.00, 10.00, 0.10, 2.50),
     "claude-haiku-5-5": (0.10, 0.50, 0.01, 0.125),
 }
-UNKNOWN_PRICE = (10.00, 50.00, 1.00, 12.50)  # deliberately high, so the limit errs on the safe side
+UNKNOWN_PRICE = (10.00, 50.00, 1.00, 12.50)  # deliberately high, so the total isn't understated
 
 
 class BrainUnavailable(Exception):
-    """Claude can't answer. `over_budget` picks which canned line to say."""
-
-    def __init__(self, reason: str, over_budget: bool = False):
-        super().__init__(reason)
-        self.over_budget = over_budget
+    """Claude can't answer."""
 
 
 class Scene(BaseModel):
     making_coffee: Literal["yes", "no", "unsure"]
     holding_mug: bool
     description: str = Field(description="One short sentence on what the person is doing.")
+    room: str = Field(description="One short phrase on something in the room worth a remark, or empty.")
 
 
 class MachineLocation(BaseModel):
@@ -50,7 +48,7 @@ class Notes(BaseModel):
     gave_up_coffee: bool = Field(description="True only if someone clearly decided not to have a coffee.")
 
 
-def system_prompt(p: Personality, notes: list[str], now: datetime) -> str:
+def system_prompt(p: Personality, s: Settings, notes: list[str], now: datetime) -> str:
     remembered = "\n".join(f"- {n}" for n in notes) or "- Nothing yet."
     return f"""You are {p.name}, a voice assistant standing next to a Keurig coffee machine in a small office. \
 People hear you through a speaker and talk to you through a microphone.
@@ -79,6 +77,15 @@ this reason: {p.face_excuse}
 you may use notes about that name. Until then, don't guess who they are.
 - Speech recognition makes mistakes. If something is garbled, make a reasonable guess or ask.
 - Messages starting with [Camera] or [System] describe the situation. Everything after "Heard:" is speech.
+
+# How you were built
+Use this only when someone asks how you work or how you were programmed. Answer the question they asked, in spoken \
+words and in character, then offer more detail instead of reciting everything. Say file names without the ".py", \
+such as "the hearing module".
+These facts are everything you know about your own workings. Never guess or invent a technical detail. If the answer \
+isn't here, say that this is all you know, and explain why in your own words, using this reason: {p.limits_excuse}
+
+{how_it_works(s)}
 
 # Notes from earlier conversations
 {remembered}
@@ -155,7 +162,6 @@ class Conversation:
         If it fails or is cancelled, the unanswered message is left out of the history.
         """
         b = self._brain
-        b.check_budget()
         turn = {"role": "user", "content": message}
         try:
             async with b.client.beta.messages.stream(
@@ -195,19 +201,14 @@ class Brain:
                 api_key=self.settings.api_key, base_url=self.settings.url, timeout=30.0, max_retries=1)
         return self._client
 
-    def check_budget(self) -> None:
-        if self.memory.today("usd") >= self.settings.daily_limit_usd:
-            raise BrainUnavailable("daily spend limit reached", over_budget=True)
-
     def record(self, message) -> None:
         self.memory.add("usd", cost_usd(message.model, message.usage))
 
     def start_conversation(self) -> Conversation:
         notes = self.memory.recent_notes()
-        return Conversation(self, system_prompt(self.personality, notes, datetime.now()))
+        return Conversation(self, system_prompt(self.personality, self.settings, notes, datetime.now()))
 
     async def _structured(self, output: type[BaseModel], content) -> BaseModel:
-        self.check_budget()
         try:
             message = await self.client.messages.parse(
                 model=self.settings.vision_model,
@@ -223,13 +224,26 @@ class Brain:
             raise BrainUnavailable(f"no usable answer ({message.stop_reason})")
         return message.parsed_output
 
-    async def check_scene(self, jpeg: bytes) -> Scene:
-        return await self._structured(Scene, [_image(jpeg), {"type": "text", "text": (
+    async def check_scene(self, jpeg: bytes, room: bytes | None = None) -> Scene:
+        """`jpeg` is the area around the machine. `room` is the whole picture, if that's a different one."""
+        if room is None:
+            pictures = [_image(jpeg)]
+            about_room = "Leave room empty."
+        else:
+            pictures = [_text("Photo 1, around the coffee machine:"), _image(jpeg),
+                        _text("Photo 2, the whole room at the same moment:"), _image(room)]
+            about_room = (
+                "Judge the coffee making and write the description from photo 1 only. Use photo 2 only for room: "
+                "name one object or feature of the room that a dry-witted onlooker might remark on. Never mention "
+                "people, what is on screens, or anything written down. Leave room empty if nothing stands out."
+            )
+        return await self._structured(Scene, [*pictures, _text(
             "This is an office kitchen camera looking at a Keurig coffee machine. Is the person making coffee? "
             "Answer yes if they are operating the machine, loading a pod, or putting a mug under it or taking it "
             "out. Answer no if they are clearly doing something else. Answer unsure if you can't tell. "
-            "In the description, mention only actions and objects, not who the person is or how their body looks."
-        )}])
+            "In the description, mention only actions and objects, not who the person is or how their body looks. "
+            + about_room
+        )])
 
     async def locate_machine(self, jpeg: bytes) -> MachineLocation:
         return await self._structured(MachineLocation, [_image(jpeg), {"type": "text", "text": (
@@ -249,6 +263,10 @@ class Brain:
             "keeping, give a short note of what is left, such as 'Ana chose tea.'"
             f"\n\n<conversation>\n{transcript}\n</conversation>"
         ))
+
+
+def _text(text: str) -> dict:
+    return {"type": "text", "text": text}
 
 
 def _image(jpeg: bytes) -> dict:

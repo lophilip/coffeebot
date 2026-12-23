@@ -24,9 +24,9 @@ def test_presence_ignores_flicker():
     p = Presence(grace=2)
     for t, seen in [(0, 1), (1, 0), (2, 1), (3, 0)]:
         p.update(bool(seen), t)
-    assert p.seconds(3) == 3
+    assert p.active and p.seconds() == 2  # last seen at 2
     p.update(False, 4.5)
-    assert p.seconds(5) == 0
+    assert not p.active and p.seconds() == 0
 
 
 def test_pictures_for_claude():
@@ -97,11 +97,13 @@ async def test_screen_shows_everything(settings, personality, memory):
     bot = Controller(settings, personality, FakeBrain(), FakeVoice(), memory, FakeDevice(), FakeDevice())
     app = CoffeebotApp(bot)
     async with app.run_test(size=(120, 40)) as pilot:
+        memory.add("usd", 1.25)
         bot.on_sight(sight(machine=MACHINE))
         bot.captions.append(Caption("You", "I like [brackets] and [/bold]"))
         await pilot.pause(0.5)
         assert "[brackets] and [/bold]" in str(app.query_one("#captions").render())
-        assert "yes 0.90" in str(app.query_one("#stats").render())
+        stats = str(app.query_one("#stats").render())
+        assert "yes 0.90" in stats and "$1.250\n" in stats
         await pilot.press("m")
         await pilot.pause(0.3)
         assert bot.voice.muted and "MUTED" in str(app.query_one("#title").render())

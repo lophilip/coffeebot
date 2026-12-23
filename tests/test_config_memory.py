@@ -20,11 +20,11 @@ def test_defaults_match_what_was_agreed():
     assert (p.name, p.voice, p.speed, p.sighs) == ("coffeebot", "am_onyx", 0.9, True)
     assert p.face_excuse == "Eguana is on a budget and couldn't afford a better computer."
     assert "\n" not in p.description and "degrading task" in p.description
-    assert not s.require_coffee_machine and s.linger_seconds == 4 and s.keurig_region is None
+    assert not s.require_coffee_machine and s.linger_seconds == 2 and s.keurig_region is None
 
 
 @pytest.mark.parametrize("old,new,expect", [
-    ("linger_seconds = 4", "linger_seconds = soon", "linger_seconds should be a number"),
+    ("linger_seconds = 2", "linger_seconds = soon", "linger_seconds should be a number"),
     ("require_coffee_machine = no", "require_coffee_machine = maybe", "should be yes or no"),
     ("keurig_region =", "keurig_region = 0.5, 0.5, 0.9, 0.1", "inside the picture"),
     ("keurig_region =", "keurig_region = 1,2", "four numbers"),
@@ -81,5 +81,6 @@ def test_memory_survives_restart_and_totals_reset_daily(tmp_path):
     assert m.recent_notes(1)[0].endswith("black holes.")
     assert (m.today("coffee"), m.today("usd"), m.today("prevented")) == (2, 0.25, 0)
     now[0] = datetime(2026, 12, 22, 9, 0)
-    assert m.today("coffee") == 0
+    m.add("usd", 0.5)
+    assert m.today("coffee") == 0 and m.total("usd") == 0.75 and m.total("prevented") == 0
     m.close()

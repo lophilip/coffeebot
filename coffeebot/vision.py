@@ -106,8 +106,9 @@ class Presence:
         elif self._since is not None and now - self._last > self.grace:
             self._since = None
 
-    def seconds(self, now: float) -> float:
-        return 0.0 if self._since is None else now - self._since
+    def seconds(self) -> float:
+        """From first to last sighting, so the grace period doesn't count as being there."""
+        return 0.0 if self._since is None else self._last - self._since
 
     @property
     def active(self) -> bool:

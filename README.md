@@ -42,8 +42,9 @@ Type something and press Enter. It answers aloud with canned lines. Add `--mute`
 
 ## Settings
 
-- **`personality.ini`**: name, character, goal, voice, and the excuse for not remembering faces. Press R to apply.
-- **`settings.ini`**: devices, timing, models and the daily spend limit. Restart to apply.
+- **`personality.ini`**: name, character, goal, voice, and the excuses for not remembering faces or
+  not knowing more about how it was built. Press R to apply.
+- **`settings.ini`**: devices, timing and models. Restart to apply.
 
 Things you may want to change:
 
@@ -70,13 +71,19 @@ Put the camera to the side of the Keurig, 1 to 3 meters away, and the speakerpho
 
 ## What leaves the computer, and what is kept
 
-- **Sent to Claude:** conversation text, pictures of the area around the Keurig while someone is there, and one full
-  picture when looking for the Keurig (up to three tries).
+- **Sent to Claude:** conversation text, pictures of the area around the Keurig and of the whole room while someone is
+  at the Keurig, and one full picture when looking for the Keurig (up to three tries). The whole room can include
+  bystanders and screens. Claude is told not to describe those, but they are in the picture.
 - **Never sent or saved:** audio, and anything overheard outside a conversation.
 - **Saved in `data/memory.db`:** short notes on conversations, names people gave, daily counts and spend. Delete the
   file to make it forget.
 
 Put up a note saying it listens and keeps notes on conversations.
+
+## Asking how it was built
+
+It can answer a programmer's questions about its technology, files, hearing and vision. What it knows is in
+`coffeebot/about.py`: update that when the code changes. Model names and timings come from `settings.ini`.
 
 ## Tests
 
@@ -85,3 +92,6 @@ coffee_env/bin/pip install -r requirements-dev.txt
 coffee_env/bin/pytest -m "not models"   # seconds
 coffee_env/bin/pytest -m models         # uses the real speech models, plays nothing
 ```
+
+`tests/test_scenarios.py` plays out whole visits and programmer questions offline, with a pretend Claude. It can't judge
+how good Claude's real answers are.

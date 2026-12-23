@@ -48,17 +48,19 @@ class FakeBrain:
 
     def __init__(self):
         self.messages, self.transcripts = [], []
-        self.scene = Scene(making_coffee="unsure", holding_mug=False, description="Standing there.")
+        self.scene = Scene(making_coffee="unsure", holding_mug=False, description="Standing there.", room="")
         self.location = MachineLocation(found=False, left=0, top=0, right=0, bottom=0)
         self.notes = Notes(summary="Dave likes tea.", names=["Dave"], gave_up_coffee=False)
         self.error = self.gate = None
         self.checks = 0
+        self.pictures = []  # (around the machine, whole room or None) for each check
 
     def start_conversation(self):
         return FakeConversation(self)
 
-    async def check_scene(self, jpeg):
+    async def check_scene(self, jpeg, room=None):
         self.checks += 1
+        self.pictures.append((jpeg, room))
         if self.error:
             raise self.error
         return self.scene

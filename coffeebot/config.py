@@ -28,11 +28,11 @@ class Personality:
     humor: str
     reply_length: str
     face_excuse: str
+    limits_excuse: str
     voice: str
     speed: float
     sighs: bool
     offline: str
-    over_budget: str
     status: dict[str, str]
 
 
@@ -54,7 +54,6 @@ class Settings:
     chat_model: str
     chat_effort: str
     vision_model: str
-    daily_limit_usd: float
     cooldown_seconds: float
     silence_seconds: float
     leave_seconds: float
@@ -150,11 +149,11 @@ def load_personality(path: Path = ROOT / "personality.ini") -> Personality:
         humor=r.text("personality", "humor", "dry"),
         reply_length=r.text("personality", "reply_length", "short"),
         face_excuse=r.text("memory", "face_excuse"),
+        limits_excuse=r.text("memory", "limits_excuse", "The programmers didn't want me to know any more."),
         voice=r.text("voice", "voice", "am_onyx"),
         speed=r.number("voice", "speed", 0.9, 0.5, 2.0),
         sighs=r.yes_no("voice", "sighs", True),
         offline=r.text("canned", "offline", "I can't reach my brain right now."),
-        over_budget=r.text("canned", "over_budget", "I've used up my thinking budget for today."),
         status={s: r.text("status", s, s.upper()) for s in STATES},
     )
 
@@ -167,7 +166,7 @@ def load_settings(path: Path = ROOT / "settings.ini") -> Settings:
         height=int(r.number("camera", "height", 720, 120, 4320)),
         checks_per_second=r.number("camera", "checks_per_second", 4, 0.5, 30),
         require_coffee_machine=r.yes_no("camera", "require_coffee_machine", False),
-        linger_seconds=r.number("camera", "linger_seconds", 4, 0, 120),
+        linger_seconds=r.number("camera", "linger_seconds", 2, 0, 120),
         keurig_region=r.region("camera", "keurig_region"),
         microphone=r.text("audio", "microphone", ""),
         speaker=r.text("audio", "speaker", ""),
@@ -178,7 +177,6 @@ def load_settings(path: Path = ROOT / "settings.ini") -> Settings:
         chat_model=r.text("ai", "chat_model", "claude-opus-5-5"),
         chat_effort=r.choice("ai", "chat_effort", "low", EFFORTS),
         vision_model=r.text("ai", "vision_model", "claude-haiku-5-5"),
-        daily_limit_usd=r.number("limits", "daily_limit_usd", 10, 0, 10000),
         cooldown_seconds=r.number("limits", "cooldown_seconds", 60, 0, 86400),
         silence_seconds=r.number("limits", "silence_seconds", 15, 3, 600),
         leave_seconds=r.number("limits", "leave_seconds", 5, 1, 600),

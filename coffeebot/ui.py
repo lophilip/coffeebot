@@ -167,7 +167,7 @@ class CoffeebotApp(App):
         rows += [
             ("coffees today", f"{memory.today('coffee'):.0f}"),
             ("prevented", f"{memory.today('prevented'):.0f}"),
-            ("API today", f"${memory.today('usd'):.3f} of ${bot.settings.daily_limit_usd:.0f}"),
+            ("API total", f"${memory.total('usd'):.3f}"),
         ]
         if bot.microphone:
             hearing = bot.microphone.enabled and not bot.paused

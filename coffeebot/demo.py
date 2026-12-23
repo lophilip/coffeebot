@@ -34,8 +34,8 @@ class DemoBrain(Brain):
     def start_conversation(self):
         return DemoConversation(self._lines)
 
-    async def check_scene(self, jpeg: bytes) -> Scene:
-        return Scene(making_coffee="unsure", holding_mug=False, description="Demo mode can't look.")
+    async def check_scene(self, jpeg: bytes, room: bytes | None = None) -> Scene:
+        return Scene(making_coffee="unsure", holding_mug=False, description="Demo mode can't look.", room="")
 
     async def locate_machine(self, jpeg: bytes) -> MachineLocation:
         return MachineLocation(found=False, left=0, top=0, right=0, bottom=0)

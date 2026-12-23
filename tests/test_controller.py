@@ -1,6 +1,8 @@
 import asyncio
 from dataclasses import replace
 
+import cv2
+import numpy as np
 import pytest
 from conftest import FakeBrain, FakeDevice, FakeVoice, sight
 
@@ -52,9 +54,9 @@ NOBODY = sight(person=0, near=False)
 
 async def test_remarks_once_per_visit_after_lingering(world):
     w = world()
-    await w.run(3, sight())
+    await w.run(2, sight())
     assert w.voice.said == []
-    await w.run(3, sight())
+    await w.run(1, sight())
     assert w.voice.said == ["Fine.", "Whatever."] and w.brain.messages[0].startswith("[Camera]")
     assert "Standing there." in w.brain.messages[0]
     await w.run(200, sight())
@@ -66,6 +68,13 @@ async def test_walking_past_is_ignored(world):
     for _ in range(5):
         await w.run(2, sight())
         await w.run(4, NOBODY)
+    assert w.voice.said == [] and w.brain.checks == 0
+
+
+async def test_a_glimpse_gets_no_remark_after_they_have_gone(world):
+    w = world()
+    await w.run(0.5, sight())
+    await w.run(10, NOBODY, step=0.25)
     assert w.voice.said == [] and w.brain.checks == 0
 
 
@@ -90,6 +99,31 @@ async def test_strict_mode_needs_machine_and_coffee(world):
     assert w.voice.said == []
     await w.run(10, sight(machine=box))
     assert w.voice.said
+
+
+def width(jpeg):
+    return cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR).shape[1]
+
+
+async def test_whole_room_is_sent_only_with_a_known_machine(world):
+    w = world()
+    await w.run(5, sight(machine=(0.45, 0.4, 0.55, 0.6)))
+    crop, room = w.brain.pictures[0]
+    assert width(crop) < width(room) == 128
+    w = world()
+    await w.run(5, sight())
+    crop, room = w.brain.pictures[0]
+    assert width(crop) == 128 and room is None
+
+
+async def test_opening_mentions_the_room_only_if_something_stands_out(world):
+    w = world()
+    await w.run(6, sight())
+    assert "Also in the room" not in w.brain.messages[0]
+    w = world()
+    w.brain.scene = w.brain.scene.model_copy(update={"room": "a wilting plant"})
+    await w.run(6, sight(machine=(0.4, 0.4, 0.6, 0.6)))
+    assert "Also in the room: a wilting plant." in w.brain.messages[0]
 
 
 async def test_coffee_counted_once_and_checks_limited(world, memory):
@@ -192,9 +226,6 @@ async def test_failure_says_canned_line_and_recovers(world, personality):
     assert w.voice.said == [personality.offline] and w.bot.talk is None
     await w.run(30, sight())
     assert len(w.voice.said) == 1  # no nagging about it
-    w.brain.error = BrainUnavailable("limit", over_budget=True)
-    await w.hear("coffeebot")
-    assert w.voice.said[-1] == personality.over_budget
     w.brain.error = None
     await w.hear("coffeebot")
     assert w.voice.said[-1] == "Whatever."
@@ -227,6 +258,15 @@ async def test_camera_failure_is_reported_and_clears(world):
     assert w.bot.sight is None and "camera" in w.bot.problems
     w.bot._problem("camera", None)
     assert not w.bot.problems and w.logged("camera is back")
+
+
+async def test_shutdown_ends_the_loop_without_a_cancel(world):
+    w = world()
+    task = asyncio.create_task(w.bot.run())
+    await asyncio.sleep(0.01)
+    await w.bot.shutdown()
+    await asyncio.wait([task], timeout=1)
+    assert task.done() and not task.cancelled() and task.exception() is None
 
 
 async def test_one_bad_event_does_not_stop_the_loop(world):

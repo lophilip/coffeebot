@@ -61,6 +61,7 @@ class Controller:
 
         self._loop: asyncio.AbstractEventLoop | None = None
         self._events: asyncio.Queue = asyncio.Queue()
+        self._stopping = False
         self._tasks: set[asyncio.Task] = set()
         self._turn: asyncio.Task | None = None
         self._near = Presence(grace=2.0)
@@ -99,7 +100,7 @@ class Controller:
         if self.microphone:
             self.microphone.start()
         self.note("started")
-        while True:
+        while not self._stopping:  # cancelling isn't enough: Python 3.10's wait_for can swallow it
             try:
                 handler, args = await asyncio.wait_for(self._events.get(), self.TICK)
             except asyncio.TimeoutError:
@@ -112,6 +113,7 @@ class Controller:
                 self.note(f"internal error: {type(e).__name__}: {str(e)[:100]}")
 
     async def shutdown(self) -> None:
+        self._stopping = True
         if self.camera:
             self.camera.stop()
         if self.microphone:
@@ -261,7 +263,7 @@ class Controller:
     def _visit(self, now: float) -> None:
         self._visit_started = True
         s = self.settings
-        if self._near.seconds(now) < s.linger_seconds:
+        if self._near.seconds() < s.linger_seconds:
             return
         if (self.sight and not self._checking and not self._coffee_counted
                 and self._checks < s.max_checks_per_visit and now >= self._check_due):
@@ -292,13 +294,18 @@ class Controller:
         if self.camera and not self.camera.machine:
             seen += " You can't actually see the coffee machine from where you were put."
         count = int(self.memory.today("coffee"))
-        return f"[Camera] {seen} Coffees you've noticed today: {count}. Make your opening remark to them."
+        message = f"[Camera] {seen} Coffees you've noticed today: {count}. Make your opening remark to them."
+        if self.scene and (room := self.scene.room.strip()):
+            message += f" Also in the room: {room}. After the coffee remark you may comment on that too, if it's worth it."
+        return message
 
     async def _check_scene(self, visit: object, sight: Sight) -> None:
         scene = None
         try:
             jpeg, _, _ = to_jpeg(crop_around(sight.frame, sight.machine), 768)
-            scene = await self.brain.check_scene(jpeg)
+            # Without a known machine the first picture is already the whole room.
+            room = to_jpeg(sight.frame)[0] if sight.machine else None
+            scene = await self.brain.check_scene(jpeg, room)
         except BrainUnavailable as e:
             self.note(f"coffee check skipped: {e}")
         if visit is not self._visit_id:
@@ -381,9 +388,8 @@ class Controller:
         except BrainUnavailable as e:
             self.note(f"no reply: {e}")
             talk.failed = True
-            canned = self.personality.over_budget if e.over_budget else self.personality.offline
             caption = None
-            await self.voice.say(_one(canned), show, sigh_chance=0)
+            await self.voice.say(_one(self.personality.offline), show, sigh_chance=0)
         finally:
             if caption:
                 talk.lines.append(f"{self.personality.name}: {caption.text}")
