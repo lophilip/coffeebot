@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+from typing import Callable
 
 from .brain import Brain
 from .config import DATA, MODELS, ConfigError, load_personality, load_settings
@@ -10,6 +14,15 @@ from .controller import Controller
 from .memory import Memory
 from .ui import CoffeebotApp
 from .voice import Voice
+
+
+def log_file(path: Path) -> Callable[[str], None]:
+    """Keeps the on-screen log after the bot stops. At most about 3 MB."""
+    logging.raiseExceptions = False  # a full disk shouldn't scribble over the screen
+    path.parent.mkdir(exist_ok=True)
+    handler = RotatingFileHandler(path, maxBytes=1_000_000, backupCount=2, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%Y-%m-%d %H:%M:%S"))
+    return lambda message: handler.handle(logging.LogRecord("coffeebot", logging.INFO, "", 0, message, None, None))
 
 
 def main() -> int:
@@ -38,7 +51,8 @@ def main() -> int:
     voice = Voice(personality, settings.speaker)
     voice.muted = args.mute
     bot = Controller(settings, personality, brain, voice, memory,
-                     always_addressed=args.text, reload=load_personality)
+                     always_addressed=args.text, reload=load_personality,
+                     save_log=log_file(DATA / "coffeebot.log"))
     voice._log = bot.on_log
     if not args.text:
         from .hearing import Microphone

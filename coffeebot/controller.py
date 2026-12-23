@@ -43,12 +43,13 @@ class Controller:
 
     def __init__(self, settings: Settings, personality: Personality, brain: Brain, voice, memory: Memory,
                  camera=None, microphone=None, always_addressed: bool = False,
-                 reload: Callable[[], Personality] | None = None, clock: Callable[[], float] = time.monotonic):
+                 reload: Callable[[], Personality] | None = None, clock: Callable[[], float] = time.monotonic,
+                 save_log: Callable[[str], None] = lambda _: None):
         self.settings, self.personality = settings, personality
         self.brain, self.voice, self.memory = brain, voice, memory
         self.camera, self.microphone = camera, microphone
         self._always_addressed = always_addressed  # typed text doesn't need the name
-        self._reload, self._clock = reload, clock
+        self._reload, self._clock, self._save_log = reload, clock, save_log
 
         self.state = "idle"
         self.paused = False
@@ -124,7 +125,9 @@ class Controller:
         self.voice.close()
 
     def note(self, message: str) -> None:
+        """Log to the screen and the log file. Never pass what anyone said."""
         self.log.append(f"{datetime.now():%H:%M:%S} {message}")
+        self._save_log(message)
 
     def _spawn(self, coroutine) -> asyncio.Task:
         task = asyncio.create_task(coroutine)

@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Literal
 
 import anthropic
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from .about import how_it_works
 from .config import Personality, Settings
@@ -145,6 +145,8 @@ def _explain(e: Exception) -> str:
         return "Claude took too long"
     if isinstance(e, anthropic.APIConnectionError):
         return "can't reach Claude (network?)"
+    if isinstance(e, ValidationError):
+        return "Claude's answer didn't have the expected form"  # the error itself quotes the answer
     return f"Claude isn't set up: {str(e)[:120]}"
 
 

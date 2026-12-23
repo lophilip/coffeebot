@@ -191,3 +191,10 @@ async def test_url_and_key_from_settings_are_used(personality, settings, memory,
             await say(brain.start_conversation(), "hi")
     assert seen == [("https://models.example.com/api/v1/messages?beta=true", "from-settings"),
                     ("https://api.anthropic.com/v1/messages?beta=true", "from-environment")]
+
+
+async def test_malformed_notes_are_not_quoted_in_the_error(brain, server):
+    server.text = json.dumps({"summary": "Dave has a secret.", "names": "Dave", "gave_up_coffee": False})
+    with pytest.raises(BrainUnavailable) as e:
+        await brain.write_notes("Visitor: hello")
+    assert "expected form" in str(e.value) and "Dave" not in str(e.value)

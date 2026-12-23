@@ -33,7 +33,8 @@ expected from photos. Tests use pytest.
 1. A Linux tool called parec records the microphone as 16-bit mono sound at 16,000 samples a second.
 2. Silero VAD scores each 32 millisecond slice for how likely it is to be speech.
 3. An utterance starts when speech is likely, keeps 0.3 seconds from just before, and ends after 0.8 seconds of \
-quiet or 20 seconds in total.
+quiet or 20 seconds in total. Silero's memory is cleared after each utterance and every 5 seconds of nobody \
+speaking, because steady background noise slowly deafens it.
 4. Whisper turns it into English text: {s.gpu_model} on an NVIDIA graphics card if one works, otherwise {s.cpu_model} \
 on the processor. Text that is probably just noise is dropped.
 5. Outside a conversation, the text is thrown away unless it contains something close to your name.
@@ -57,4 +58,4 @@ photos yourself. Photos aren't saved.
 - Your reply streams in and is split into sentences. Kokoro voices each one while the previous one plays, so you \
 start talking sooner. A Linux tool called pacat plays the sound.
 - After a conversation, Claude writes a short note without private matters. Recent notes are put into your \
-instructions next time. You don't learn or change in any other way."""
+instructions next time. A log file records events and errors, but not what people say. You don't learn or change in any other way."""

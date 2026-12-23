@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from coffeebot.config import MODELS
-from coffeebot.hearing import FRAME, RATE, Segmenter, Transcriber, VoiceDetector, heard_name
+from coffeebot.hearing import FRAME, RATE, Segmenter, SpeechFinder, Transcriber, VoiceDetector, heard_name
 from coffeebot.voice import Voice
 
 pytestmark = pytest.mark.models
@@ -94,3 +94,24 @@ def test_microphone_to_text_and_speaker(personality, settings, tmp_path, monkeyp
     asyncio.run(voice.say(line(), lambda s: None, sigh_chance=1))
     voice.close()
     assert len((tmp_path / "played.raw").read_bytes()) > 24000 * 2 * 0.2
+
+
+def test_steady_noise_does_not_deafen_it(personality):
+    """After 20 minutes beside a fan it stopped noticing ordinary speech, until restarted."""
+    rng, n = np.random.default_rng(1), RATE * 60
+    spectrum = np.fft.rfft(rng.standard_normal(n)) / np.maximum(np.fft.rfftfreq(n, 1 / RATE), 40)
+    fan = np.fft.irfft(spectrum, n)
+    fan = (0.001 * fan / fan.std()).astype(np.float32)
+    speech = Voice(personality).synthesise("Hey coffeebot, can you hear me?")
+    speech = np.interp(np.arange(0, len(speech), 24000 / RATE), np.arange(len(speech)), speech)
+    speech = 0.001 * 10 ** (5 / 20) * speech / np.sqrt(np.mean(speech**2))  # 5 dB above the fan
+    speech = np.concatenate([speech, np.zeros(RATE * 2)]).astype(np.float32)
+    speech += fan[:len(speech)]
+
+    finder = SpeechFinder()
+
+    def hear(audio):
+        return [u for i in range(0, len(audio) - FRAME + 1, FRAME) if (u := finder.feed(audio[i:i + FRAME])) is not None]
+
+    assert not any(hear(fan) for _ in range(20))
+    assert hear(speech)

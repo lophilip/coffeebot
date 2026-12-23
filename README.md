@@ -77,6 +77,8 @@ Put the camera to the side of the Keurig, 1 to 3 meters away, and the speakerpho
 - **Never sent or saved:** audio, and anything overheard outside a conversation.
 - **Saved in `data/memory.db`:** short notes on conversations, names people gave, daily counts and spend. Delete the
   file to make it forget.
+- **Saved in `data/coffeebot.log`:** the on-screen log: events and errors, never what people said. Look here if it
+  misbehaved overnight. It's capped at about 3 MB.
 
 Put up a note saying it listens and keeps notes on conversations.
 

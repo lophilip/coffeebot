@@ -115,6 +115,40 @@ class VoiceDetector:
         return float(out.reshape(-1)[0])
 
 
+class SpeechFinder:
+    """Turns audio frames into utterances.
+
+    The detector remembers what it heard. Hours, or even minutes, of steady background noise build up in that memory
+    until quieter speech no longer stands out, so it's cleared after each utterance and regularly while nobody speaks.
+    """
+
+    def __init__(self, detector: VoiceDetector | None = None, segmenter: Segmenter | None = None,
+                 clear_every: float = 5.0):
+        self._detector, self._segmenter = detector or VoiceDetector(), segmenter or Segmenter()
+        self._clear_every = round(clear_every * RATE / FRAME)
+        self._since_clear = 0
+
+    @property
+    def speaking(self) -> bool:
+        return self._segmenter.speaking
+
+    def reset(self) -> None:
+        self._segmenter.reset()
+        self._clear()
+
+    def _clear(self) -> None:
+        self._detector.reset()
+        self._since_clear = 0
+
+    def feed(self, frame: np.ndarray) -> np.ndarray | None:
+        was_speaking = self.speaking
+        audio = self._segmenter.feed(frame, self._detector(frame))
+        self._since_clear += 1
+        if not self.speaking and (was_speaking or self._since_clear >= self._clear_every):
+            self._clear()  # the segmenter keeps its lead-in, so a sentence starting right now isn't clipped
+        return audio
+
+
 def _load_cuda_libraries() -> None:
     """Make pip-installed NVIDIA libraries visible without setting LD_LIBRARY_PATH."""
     for package in ("nvidia.cublas", "nvidia.cudnn"):
@@ -202,19 +236,20 @@ class Microphone:
         return self.someone_talking or not self._utterances.empty()
 
     def _record(self) -> None:
-        detector, segmenter = VoiceDetector(), Segmenter()
+        finder = SpeechFinder()
         while not self._stop_event.is_set():
             try:
-                self._listen(detector, segmenter)
+                self._listen(finder)
             except Exception as e:
                 self._on_problem(f"microphone: {e}")
             self.level, self.someone_talking = 0.0, False
             self._stop_event.wait(5)
 
-    def _listen(self, detector: VoiceDetector, segmenter: Segmenter) -> None:
+    def _listen(self, finder: SpeechFinder) -> None:
         command = ["parec", "--format=s16le", f"--rate={RATE}", "--channels=1", "--latency-msec=50"]
         if self._s.microphone:
             command.append(f"--device={self._s.microphone}")
+        finder.reset()  # nothing from before a dropout belongs to what comes next
         self._process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         try:
             working = False
@@ -227,13 +262,12 @@ class Microphone:
                 frame = np.frombuffer(data, np.int16).astype(np.float32) / 32768
                 self.level = float(np.sqrt(np.mean(frame**2)))
                 if not self.enabled:
-                    if segmenter.speaking:
-                        segmenter.reset()
-                        detector.reset()
+                    if finder.speaking:
+                        finder.reset()
                     self.someone_talking = False
                     continue
-                audio = segmenter.feed(frame, detector(frame))
-                self.someone_talking = segmenter.speaking
+                audio = finder.feed(frame)
+                self.someone_talking = finder.speaking
                 if audio is not None:
                     try:
                         self._utterances.put_nowait(audio)

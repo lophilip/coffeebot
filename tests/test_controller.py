@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from conftest import FakeBrain, FakeDevice, FakeVoice, sight
 
+from coffeebot.__main__ import log_file
 from coffeebot.brain import BrainUnavailable, MachineLocation
 from coffeebot.controller import Controller
 
@@ -278,3 +279,15 @@ async def test_one_bad_event_does_not_stop_the_loop(world):
     await asyncio.sleep(0.1)
     assert w.logged("ZeroDivisionError") and w.voice.said and not task.done()
     task.cancel()
+
+
+async def test_log_file_keeps_events_but_not_speech(settings, personality, memory, tmp_path):
+    path = tmp_path / "data" / "coffeebot.log"
+    bot = Controller(settings, personality, FakeBrain(), FakeVoice(), memory, save_log=log_file(path))
+    bot._heard("my secret is decaf")
+    bot._heard("coffeebot, my secret is decaf")
+    await asyncio.sleep(0.01)
+    saved = path.read_text()
+    assert "speech ignored (no name heard)" in saved and "heard my name" in saved
+    assert "secret" not in saved and "Whatever" not in saved
+    assert len(saved.splitlines()) == len(bot.log)
