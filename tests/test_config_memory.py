@@ -20,7 +20,11 @@ def test_defaults_match_what_was_agreed():
     assert (p.name, p.voice, p.speed) == ("coffeebot", "am_onyx", 0.9)
     assert p.face_excuse == "Eguana is on a budget and couldn't afford a better computer."
     assert "\n" not in p.description and "degrading task" in p.description
-    assert not s.require_coffee_machine and s.linger_seconds == 2 and s.keurig_region is None
+    assert not s.require_coffee_machine and s.keurig_region is None
+
+
+def test_linger_is_two_seconds_unless_set(tmp_path):
+    assert load_settings(edited(tmp_path, "settings.ini", "linger_seconds =", "; linger_seconds =")).linger_seconds == 2
 
 
 @pytest.mark.parametrize("value,expect", [("yes", True), ("no", False)])
@@ -33,7 +37,7 @@ def test_sighs_can_be_on_or_off(tmp_path, value, expect):
 
 
 @pytest.mark.parametrize("old,new,expect", [
-    ("linger_seconds = 2", "linger_seconds = soon", "linger_seconds should be a number"),
+    ("linger_seconds =", "linger_seconds = soon", "linger_seconds should be a number"),
     ("require_coffee_machine = no", "require_coffee_machine = maybe", "should be yes or no"),
     ("keurig_region =", "keurig_region = 0.5, 0.5, 0.9, 0.1", "inside the picture"),
     ("keurig_region =", "keurig_region = 1,2", "four numbers"),

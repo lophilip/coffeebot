@@ -19,7 +19,8 @@ def personality():
 
 @pytest.fixture
 def settings():
-    return replace(load_settings(), api_key=None)  # never use the owner's real key in a test
+    # Never use the owner's real key in a test, and don't depend on the linger time they prefer.
+    return replace(load_settings(), api_key=None, linger_seconds=2)
 
 
 @pytest.fixture
