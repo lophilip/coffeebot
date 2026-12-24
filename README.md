@@ -58,6 +58,7 @@ Things you may want to change:
 Copy the folder without `coffee_env`, then:
 
 ```
+sudo apt install pulseaudio-utils    # parec and pacat, for recording and playing sound; also needed with PipeWire
 python3 -m venv coffee_env
 coffee_env/bin/pip install -r requirements-gpu.txt
 coffee_env/bin/python scripts/setup_models.py

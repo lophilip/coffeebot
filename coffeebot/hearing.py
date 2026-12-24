@@ -250,7 +250,10 @@ class Microphone:
         if self._s.microphone:
             command.append(f"--device={self._s.microphone}")
         finder.reset()  # nothing from before a dropout belongs to what comes next
-        self._process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        try:
+            self._process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except FileNotFoundError:
+            raise RuntimeError("parec is missing, run: sudo apt install pulseaudio-utils") from None
         try:
             working = False
             while data := self._process.stdout.read(FRAME * 2):
