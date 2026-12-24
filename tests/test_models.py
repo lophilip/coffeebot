@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from coffeebot.config import MODELS
+from coffeebot.config import MODELS, ROOT, load_settings
 from coffeebot.hearing import FRAME, RATE, Segmenter, SpeechFinder, Transcriber, VoiceDetector, heard_name
 from coffeebot.voice import Voice
 
@@ -14,9 +14,7 @@ pytestmark = pytest.mark.models
 
 @pytest.fixture(scope="module")
 def ears():
-    from coffeebot.config import load_settings
-
-    s = load_settings()
+    s = load_settings(ROOT / "settings.ini.example")
     if not (MODELS / f"whisper-{s.cpu_model}").exists():
         pytest.skip("run scripts/setup_models.py first")
     return Transcriber(replace(s, speech_device="cpu")), VoiceDetector()

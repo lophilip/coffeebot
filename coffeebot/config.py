@@ -73,7 +73,9 @@ class _Reader:
             with open(path, encoding="utf-8") as f:
                 self.ini.read_file(f)
         except FileNotFoundError:
-            raise ConfigError(f"{path} is missing") from None
+            sample = path.with_name(path.name + ".example")
+            hint = f". Copy {sample.name} to {path.name} and edit it" if sample.exists() else ""
+            raise ConfigError(f"{path} is missing{hint}") from None
         except (configparser.Error, UnicodeDecodeError) as e:
             raise ConfigError(f"{self.file} can't be read: {e}") from None
 

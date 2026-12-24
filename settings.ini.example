@@ -1,11 +1,11 @@
-; Technical settings. Camera, audio and speech changes need a restart.
+; Technical settings. Copy this file to settings.ini and edit that one: git ignores it, so your key stays private.
+; Camera, audio and speech changes need a restart.
 
 [camera]
 ; Camera number (0, 1, ...) or the path of a video file.
-; Laptop webcam:
-; device = 0
-; USB webcam (AVerMedia PW513), by its permanent name:
-device = /dev/v4l/by-id/usb-AVerMedia_Information_Inc._AVerMedia_PW513_5203719000212-video-index0
+; A USB webcam's permanent name is safer than its number, which can change:
+; device = /dev/v4l/by-id/usb-...-video-index0
+device = 0
 width = 1280
 height = 720
 checks_per_second = 3
@@ -31,7 +31,7 @@ name_match = 0.85
 [ai]
 ; Where the AI models are reached, and the key for it. The service must accept Anthropic's Messages API.
 ; Blank url: https://api.anthropic.com. Blank api_key: ANTHROPIC_API_KEY or an "ant auth login" sign-in.
-; Keep this file private once it holds a key.
+; Put a key only in settings.ini, never in settings.ini.example.
 url = https://api.anthropic.com
 api_key =
 chat_model = claude-opus-5-5
@@ -39,7 +39,6 @@ chat_effort = low
 vision_model = claude-haiku-5-5
 
 [limits]
-daily_limit_usd = 10
 ; Quiet time between unprompted remarks.
 cooldown_seconds = 60
 ; A conversation ends after this much silence, or once nobody is in view this long.

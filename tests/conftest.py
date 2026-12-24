@@ -1,5 +1,4 @@
 import sys
-from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -7,7 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from coffeebot.brain import MachineLocation, Notes, Scene  # noqa: E402
-from coffeebot.config import load_personality, load_settings  # noqa: E402
+from coffeebot.config import ROOT, load_personality, load_settings  # noqa: E402
 from coffeebot.memory import Memory  # noqa: E402
 from coffeebot.vision import Sight  # noqa: E402
 
@@ -19,8 +18,8 @@ def personality():
 
 @pytest.fixture
 def settings():
-    # Never use the owner's real key in a test, and don't depend on the linger time they prefer.
-    return replace(load_settings(), api_key=None, linger_seconds=2)
+    # Not the owner's settings.ini: it holds their real key and is theirs to tune.
+    return load_settings(ROOT / "settings.ini.example")
 
 
 @pytest.fixture

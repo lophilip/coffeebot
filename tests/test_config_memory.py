@@ -7,8 +7,11 @@ from coffeebot.config import ROOT, ConfigError, load_personality, load_settings
 from coffeebot.memory import Memory
 
 
+EXAMPLE = ROOT / "settings.ini.example"
+
+
 def edited(tmp_path, file, old, new):
-    text = re.sub(r"(?m)^(api_key) =.*$", r"\1 =", (ROOT / file).read_text())  # leave any real key behind
+    text = (EXAMPLE if file == "settings.ini" else ROOT / file).read_text()
     assert old in text
     path = tmp_path / file
     path.write_text(text.replace(old, new))
@@ -16,11 +19,12 @@ def edited(tmp_path, file, old, new):
 
 
 def test_defaults_match_what_was_agreed():
-    p, s = load_personality(), load_settings()
+    p, s = load_personality(), load_settings(EXAMPLE)
     assert (p.name, p.voice, p.speed) == ("coffeebot", "am_onyx", 0.9)
     assert p.face_excuse == "Eguana is on a budget and couldn't afford a better computer."
     assert "\n" not in p.description and "degrading task" in p.description
     assert not s.require_coffee_machine and s.keurig_region is None
+    assert s.api_key is None  # the example is committed
 
 
 def test_linger_is_two_seconds_unless_set(tmp_path):
@@ -50,7 +54,7 @@ def test_bad_settings_name_the_problem(tmp_path, old, new, expect):
 
 
 def test_url_and_api_key(tmp_path):
-    s = load_settings(edited(tmp_path, "settings.ini", "[ai]", "[ai]"))  # a copy without the real key
+    s = load_settings(edited(tmp_path, "settings.ini", "[ai]", "[ai]"))
     assert s.url == "https://api.anthropic.com" and s.api_key is None
     path = edited(tmp_path, "settings.ini", "url = https://api.anthropic.com", "url = http://localhost:8080/v1/")
     path.write_text(path.read_text().replace("api_key =", "api_key = sk-test-1"))
@@ -77,6 +81,12 @@ def test_special_characters_are_fine(tmp_path):
 def test_missing_file(tmp_path):
     with pytest.raises(ConfigError, match="missing"):
         load_personality(tmp_path / "personality.ini")
+
+
+def test_missing_settings_say_what_to_copy(tmp_path):
+    (tmp_path / "settings.ini.example").write_text(EXAMPLE.read_text())
+    with pytest.raises(ConfigError, match="Copy settings.ini.example to settings.ini"):
+        load_settings(tmp_path / "settings.ini")
 
 
 def test_memory_survives_restart_and_totals_reset_daily(tmp_path):

@@ -9,6 +9,7 @@ Say its name ("coffeebot") to talk to it at any time.
 
 ```
 cd ~/coffee_bot
+cp -n settings.ini.example settings.ini   # first time only
 coffee_env/bin/python -m coffeebot --text --demo
 ```
 
@@ -20,7 +21,8 @@ Type something and press Enter. It answers aloud with canned lines. Add `--mute`
    organization. This choice can't be changed without contacting support.
 2. Create a key in that organization's Claude Console. In `settings.ini`, under `[ai]`, paste it after
    `api_key =`. `url` says where the models are; the default is Anthropic's. Another provider works if it accepts
-   Anthropic's Messages API: set its `url`, `api_key` and model names. Don't share or commit `settings.ini` with a key in it.
+   Anthropic's Messages API: set its `url`, `api_key` and model names. Git ignores `settings.ini`, so the key stays
+   on this computer. Don't put it in `settings.ini.example`.
 3. Test the devices: `coffee_env/bin/python scripts/check_devices.py --claude`
    (takes a picture, records three seconds and plays them back, and makes one tiny API call)
 4. Start it: `coffee_env/bin/python -m coffeebot`
@@ -44,7 +46,8 @@ Type something and press Enter. It answers aloud with canned lines. Add `--mute`
 
 - **`personality.ini`**: name, character, goal, voice, and the excuses for not remembering faces or
   not knowing more about how it was built. Press R to apply.
-- **`settings.ini`**: devices, timing and models. Restart to apply.
+- **`settings.ini`**: devices, timing, models and your key. Restart to apply. It's yours alone: git ignores it, and
+  `settings.ini.example` is the shared copy to start from.
 
 Things you may want to change:
 
@@ -55,7 +58,8 @@ Things you may want to change:
 
 ## Setting it up on gaming2
 
-Copy the folder without `coffee_env`, then:
+Copy the folder without `coffee_env`. If you use `git clone` instead, also copy `settings.ini.example` to `settings.ini`.
+Then:
 
 ```
 python3 -m venv coffee_env
