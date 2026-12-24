@@ -117,12 +117,45 @@ async def test_screen_shows_everything(settings, personality, memory):
         assert "[brackets] and [/bold]" in str(app.query_one("#captions").render())
         stats = str(app.query_one("#stats").render())
         assert "yes 0.90" in stats and "$1.250\n" in stats
+        assert not app.query_one("#middle").display  # 120x40 is too small for internals and photos
+        await pilot.resize_terminal(160, 50)
+        await pilot.pause(0.3)
+        assert app.query_one("#middle").display
+        internals = str(app.query_one("#internals").render())
+        assert "conversation   no" in internals and "near" in internals
+        assert "not in conversation" in str(app.query_one("#talk").border_title)
+        bot.on_heard("hey coffeebot")
+        await pilot.pause(0.5)
+        assert "in conversation (heard name)" in str(app.query_one("#talk").border_title)
+        assert "conversation   heard name" in str(app.query_one("#internals").render())
         await pilot.press("m")
         await pilot.pause(0.3)
         assert bot.voice.muted and "MUTED" in str(app.query_one("#title").render())
         await pilot.press("p")
         await pilot.pause(0.3)
         assert bot.paused and "ON BREAK" in str(app.query_one("#title").render())
+        await pilot.press("q")
+        await pilot.pause(0.2)
+
+
+async def test_screen_shows_photos_sent(settings, personality, memory):
+    clock = [0.0]
+    bot = Controller(settings, personality, FakeBrain(), FakeVoice(), memory, FakeDevice(), FakeDevice(),
+                     clock=lambda: clock[0])
+    app = CoffeebotApp(bot)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await pilot.pause(0.3)
+        assert "none sent yet" in str(app.query_one("#photo-machine").render())
+        for _ in range(30):  # stand near the machine long enough for a coffee check
+            clock[0] += 0.5
+            bot.on_sight(sight(machine=MACHINE))
+            await pilot.pause(0.05)
+        await pilot.pause(0.5)
+        assert bot.brain.checks and set(bot.photos) == {"machine", "room"}
+        for kind in ("machine", "room"):
+            panel = app.query_one(f"#photo-{kind}")
+            assert "PHOTO SENT" in str(panel.border_title) and panel.border_subtitle == "coffee check"
+            assert "none sent yet" not in str(panel.render())
         await pilot.press("q")
         await pilot.pause(0.2)
 

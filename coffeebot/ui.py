@@ -1,6 +1,8 @@
 """The one terminal screen: camera, conversation, stats and log."""
 from __future__ import annotations
 
+import time
+
 import cv2
 import numpy as np
 from rich.style import Style
@@ -49,6 +51,9 @@ class CoffeebotApp(App):
     #left { width: 44; }
     #camera { height: 16; border: round $primary; }
     #stats { height: 1fr; border: round $primary; padding: 0 1; }
+    #middle { width: 36; }
+    #internals { height: 1fr; border: round $warning; padding: 0 1; }
+    #photo-machine, #photo-room { height: 10; border: round $secondary; }
     #right { width: 1fr; }
     #talk { height: 1fr; border: round $accent; padding: 0 1; }
     #log { height: 9; border: round $primary; padding: 0 1; }
@@ -61,12 +66,17 @@ class CoffeebotApp(App):
         Binding("ctrl+q", "quit_bot", show=False, priority=True),
     ]
 
+    # Below this window size the middle column (internals and photos) is hidden, to leave room for the rest.
+    MIDDLE_MIN_WIDTH = 130
+    MIDDLE_MIN_HEIGHT = 44
+
     def __init__(self, controller: Controller, typing: bool = False):
         super().__init__()
         self.bot = controller
         self._typing = typing
         self._shown: tuple = ()
         self._frame = None
+        self._photos: dict[str, object] = {}
 
     def compose(self) -> ComposeResult:
         yield Static(id="title")
@@ -74,6 +84,10 @@ class CoffeebotApp(App):
             with Vertical(id="left"):
                 yield Static(id="camera")
                 yield Static(id="stats")
+            with Vertical(id="middle"):
+                yield Static(id="internals")
+                yield Static(id="photo-machine")
+                yield Static(id="photo-room")
             with Vertical(id="right"):
                 with VerticalScroll(id="talk"):
                     yield Static(id="captions")
@@ -83,7 +97,7 @@ class CoffeebotApp(App):
         yield Footer()
 
     def on_mount(self) -> None:
-        for name, title in (("camera", "CAMERA"), ("stats", "STATS"), ("talk", "CONVERSATION"), ("log", "LOG")):
+        for name, title in (("camera", "CAMERA"), ("stats", "STATS"), ("internals", "INTERNALS"), ("talk", "CONVERSATION"), ("log", "LOG")):
             self.query_one(f"#{name}").border_title = title
         self.query_one("#talk").can_focus = False
         if self._typing:
@@ -91,6 +105,11 @@ class CoffeebotApp(App):
         self.run_worker(self.bot.run(), name="controller")
         self.set_interval(0.15, self.refresh_screen)
         self.refresh_screen()
+
+    def on_resize(self, event) -> None:
+        middle = self.query_one("#middle")
+        middle.display = event.size.width >= self.MIDDLE_MIN_WIDTH and event.size.height >= self.MIDDLE_MIN_HEIGHT
+        self._photos.clear()  # redraw at the new size
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if text := event.value.strip():
@@ -122,11 +141,16 @@ class CoffeebotApp(App):
             title.append("   MUTED", "bold red")
         self.query_one("#title", Static).update(title)
         self._draw_camera()
+        if self.query_one("#middle").display:
+            self.query_one("#internals", Static).update(self._internals())
+            for kind in ("machine", "room"):
+                self._draw_photo(kind)
         self.query_one("#stats", Static).update(self._stats())
         log = self.query_one("#log", Static)
         rows = max(log.size.height, 1)
         log.update(Text("\n".join(list(bot.log)[-rows:]), "grey70", no_wrap=True, overflow="ellipsis"))
         self._draw_captions()
+        self._title_conversation()
 
     def _draw_camera(self) -> None:
         panel = self.query_one("#camera", Static)
@@ -140,6 +164,36 @@ class CoffeebotApp(App):
             self._frame = sight.frame
             panel.update(picture(sight.frame, panel.size.width, panel.size.height, sight.machine))
 
+    def _draw_photo(self, kind: str) -> None:
+        """The last picture of this kind sent to Claude, titled with why and how long ago."""
+        panel = self.query_one(f"#photo-{kind}", Static)
+        photo = self.bot.photos.get(kind)
+        label = "MACHINE PHOTO SENT" if kind == "machine" else "ROOM PHOTO SENT"
+        if photo is None:
+            panel.border_title = label
+            panel.update(Text("none sent yet", "grey50"))
+            return
+        age = self.bot._clock() - photo.at
+        panel.border_title = f"{label} · {age:.0f}s ago"
+        panel.border_subtitle = photo.why
+        if self._photos.get(kind) is not photo and panel.size.width > 0:
+            self._photos[kind] = photo
+            panel.update(picture(photo.frame, panel.size.width, panel.size.height))
+
+    def _title_conversation(self) -> None:
+        """Say in the conversation box's title whether one is going on, and how to start one if not."""
+        talk = self.query_one("#talk")
+        if self.bot.talk:
+            started = "heard name" if self.bot.talk.by_name else "spoke first"
+            talk.border_title = f"CONVERSATION · [bold black on green] in conversation ({started}) [/]"
+            talk.border_subtitle = ""
+            return
+        talk.border_title = "CONVERSATION · [grey62]not in conversation[/]"
+        # Flashes: on for 0.75s, off for 0.75s.
+        on = int(time.monotonic() / 0.75) % 2 == 0
+        name = self.bot.personality.name.replace("[", "")
+        talk.border_subtitle = f"[bold yellow]to activate say '{name}'[/]" if on else ""
+
     def _draw_captions(self) -> None:
         shown = tuple((c.who, c.text) for c in self.bot.captions)
         if shown == self._shown:
@@ -152,6 +206,14 @@ class CoffeebotApp(App):
         self.query_one("#captions", Static).update(text)
         talk = self.query_one("#talk", VerticalScroll)
         talk.call_after_refresh(talk.scroll_end, animate=False)
+
+    def _internals(self) -> Text:
+        text = Text(no_wrap=True, overflow="ellipsis")
+        for label, value in self.bot.internals():
+            text.append(f"{label:<15}", "grey62")
+            highlight = label == "conversation" and value != "no"
+            text.append(f"{value}\n", "bold black on green" if highlight else "")
+        return text
 
     def _stats(self) -> Text:
         bot, memory, sight, scene = self.bot, self.bot.memory, self.bot.sight, self.bot.scene

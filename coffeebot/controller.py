@@ -25,6 +25,14 @@ class Caption:
 
 
 @dataclass
+class Photo:
+    """A picture as it was sent to Claude, kept for the screen."""
+    frame: object  # numpy image, BGR
+    at: float
+    why: str
+
+
+@dataclass
 class Talk:
     """The conversation in progress."""
     claude: Conversation
@@ -59,6 +67,7 @@ class Controller:
         self.captions: collections.deque[Caption] = collections.deque(maxlen=60)
         self.log: collections.deque[str] = collections.deque(maxlen=200)
         self.talk: Talk | None = None
+        self.photos: dict[str, Photo] = {}  # "machine" and "room": the last of each sent to Claude
 
         self._loop: asyncio.AbstractEventLoop | None = None
         self._events: asyncio.Queue = asyncio.Queue()
@@ -305,9 +314,16 @@ class Controller:
     async def _check_scene(self, visit: object, sight: Sight) -> None:
         scene = None
         try:
-            jpeg, _, _ = to_jpeg(crop_around(sight.frame, sight.machine), 768)
+            crop = crop_around(sight.frame, sight.machine)
+            jpeg, _, _ = to_jpeg(crop, 768)
             # Without a known machine the first picture is already the whole room.
             room = to_jpeg(sight.frame)[0] if sight.machine else None
+            now = self._clock()
+            if sight.machine:
+                self.photos["machine"] = Photo(crop, now, "coffee check")
+                self.photos["room"] = Photo(sight.frame, now, "coffee check")
+            else:
+                self.photos["room"] = Photo(sight.frame, now, "coffee check, no machine")
             scene = await self.brain.check_scene(jpeg, room)
         except BrainUnavailable as e:
             self.note(f"coffee check skipped: {e}")
@@ -333,6 +349,7 @@ class Controller:
     async def _locate(self, sight: Sight) -> None:
         try:
             jpeg, w, h = to_jpeg(sight.frame)
+            self.photos["room"] = Photo(sight.frame, self._clock(), "finding the Keurig")
             m = await self.brain.locate_machine(jpeg)
             box = (max(m.left / w, 0.0), max(m.top / h, 0.0), min(m.right / w, 1.0), min(m.bottom / h, 1.0))
             if m.found and box[0] < box[2] and box[1] < box[3]:
@@ -345,6 +362,44 @@ class Controller:
         finally:
             self._locating = False
             self._locate_due = self._clock() + 60
+
+    # --- for the screen ---------------------------------------------------------------
+
+    def internals(self) -> list[tuple[str, str]]:
+        """Decision state as (label, value) rows, so the screen can show why it is or isn't talking."""
+        now, s, talk = self._clock(), self.settings, self.talk
+
+        def left(due: float) -> str:
+            return f"{due - now:.0f}s" if due > now else "now"
+
+        def yes(flag: bool) -> str:
+            return "yes" if flag else "no"
+
+        rows = [("conversation", ("heard name" if talk.by_name else "spoke first") if talk else "no")]
+        if talk:
+            rows += [
+                ("  quiet for", f"{now - talk.last_activity:.0f}s / {s.silence_seconds:.0f}s"),
+                ("  they spoke", yes(talk.spoke_to_us)),
+                ("  saw someone", yes(talk.seen_someone)),
+                ("  waiting", f"{len(talk.pending)} lines"),
+                ("  failed", yes(talk.failed)),
+            ]
+        rows += [
+            ("replying", yes(self._busy())),
+            ("in view", f"{self._in_view.seconds():.0f}s" if self._in_view.active else "no"),
+            ("near", f"{self._near.seconds():.0f}s / {s.linger_seconds:.0f}s" if self._near.active else "no"),
+            ("visit", "on" if self._visit_started else "none"),
+            ("checks", f"{self._checks}/{s.max_checks_per_visit}"
+                       + (" sending" if self._checking else f", next {left(self._check_due)}")),
+            ("coffee counted", yes(self._coffee_counted)),
+            ("remarked", yes(self._remarked)),
+            ("cooldown", left(self._last_remark + s.cooldown_seconds)),
+        ]
+        if self.camera and not self.camera.machine:
+            rows.append(("keurig search", "looking" if self._locating else
+                         f"{self._locate_tries}/{self.MAX_LOCATE_TRIES}, next {left(self._locate_due)}"))
+        rows += [("tasks", str(len(self._tasks))), ("events queued", str(self._events.qsize()))]
+        return rows
 
     # --- conversation --------------------------------------------------------------
 
