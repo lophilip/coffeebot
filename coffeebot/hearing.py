@@ -9,6 +9,7 @@ import queue
 import re
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -67,6 +68,7 @@ class Segmenter:
         self._min = round(min_speech / step)
         self._max = round(max_length / step)
         self._pre: collections.deque[np.ndarray] = collections.deque(maxlen=round(preroll / step))
+        self.closing_silence = 0.0  # seconds of quiet that ended the last utterance
         self.reset()
 
     def reset(self) -> None:
@@ -91,6 +93,7 @@ class Segmenter:
         if self._quiet < self._end and len(self._frames) < self._max:
             return None
         audio = np.concatenate(self._frames) if self._voiced >= self._min else None
+        self.closing_silence = self._quiet * FRAME / RATE
         self.reset()
         return audio
 
@@ -131,6 +134,10 @@ class SpeechFinder:
     @property
     def speaking(self) -> bool:
         return self._segmenter.speaking
+
+    @property
+    def closing_silence(self) -> float:
+        return self._segmenter.closing_silence
 
     def reset(self) -> None:
         self._segmenter.reset()
@@ -210,7 +217,9 @@ class Microphone:
         self._s = settings
         self.name = personality.name
         self._on_heard, self._on_problem, self._log = on_heard, on_problem, log
-        self._utterances: queue.Queue[np.ndarray | None] = queue.Queue(maxsize=5)
+        # Each utterance comes with when its speech ended and when it was queued.
+        self._utterances: queue.Queue[tuple[np.ndarray, float, float] | None] = queue.Queue(maxsize=5)
+        self.speech_ended: float | None = None  # for the utterance being handed to on_heard
         self._stop_event = threading.Event()
         self._process: subprocess.Popen | None = None
         self.enabled = True
@@ -256,6 +265,7 @@ class Microphone:
             raise RuntimeError("parec is missing, run: sudo apt install pulseaudio-utils") from None
         try:
             working = False
+            checking, frames = 0.0, 0
             while data := self._process.stdout.read(FRAME * 2):
                 if len(data) < FRAME * 2 or self._stop_event.is_set():
                     break
@@ -269,11 +279,20 @@ class Microphone:
                         finder.reset()
                     self.someone_talking = False
                     continue
+                was_speaking, before = finder.speaking, time.monotonic()
                 audio = finder.feed(frame)
+                now = time.monotonic()
+                if finder.speaking and not was_speaking:
+                    checking, frames = 0.0, 0
+                checking, frames = checking + now - before, frames + 1
                 self.someone_talking = finder.speaking
                 if audio is not None:
+                    silence = finder.closing_silence
+                    self._log(f"timing: speech lasted {frames * FRAME / RATE - silence:.1f}s, then {silence:.1f}s of "
+                              f"silence to be sure it ended (detector: {1000 * checking / frames:.0f} ms per "
+                              f"{1000 * FRAME // RATE} ms of sound)")
                     try:
-                        self._utterances.put_nowait(audio)
+                        self._utterances.put_nowait((audio, now - silence, now))
                     except queue.Full:
                         self._log("speech dropped, transcription is behind")
             if not self._stop_event.is_set():
@@ -289,9 +308,14 @@ class Microphone:
         except Exception as e:
             self._on_problem(f"speech recognition failed to load: {e}")
             return
-        while (audio := self._utterances.get()) is not None:
+        while (item := self._utterances.get()) is not None:
+            audio, self.speech_ended, queued = item
             try:
-                if text := model(audio, self.name):
+                began = time.monotonic()
+                text = model(audio, self.name)
+                self._log(f"timing: Whisper took {time.monotonic() - began:.1f}s for {len(audio) / RATE:.1f}s of sound "
+                          f"({model.where}), after waiting {began - queued:.1f}s for its turn")
+                if text:
                     self._on_heard(text)
             except Exception as e:
                 self._log(f"transcription failed: {str(e)[:100]}")

@@ -11,8 +11,8 @@ camera, the microphone and transcription run in their own threads and post event
 - Claude, through Anthropic's Python SDK and Messages API, does the thinking. {s.chat_model} writes what you say. \
 {s.vision_model} looks at photos and writes the notes.
 - Run on this computer, not in the cloud: YOLOX-S (finds people and cups), Silero VAD (notices speech), Whisper \
-through faster-whisper (speech to text) and Kokoro (your voice). OpenCV handles pictures, NumPy handles audio, \
-ONNX Runtime runs the YOLOX, Silero and Kokoro models, and SQLite holds the notes. Pydantic defines the answers \
+through faster-whisper (speech to text) and your voice, from Kokoro, Piper or eSpeak NG, whichever your owner picked. OpenCV handles pictures, NumPy handles audio, \
+ONNX Runtime runs the YOLOX, Silero, Kokoro and Piper models, and SQLite holds the notes. Pydantic defines the answers \
 expected from photos. Tests use pytest.
 
 ## Python files
@@ -55,7 +55,7 @@ holding a mug, a short description, and something notable in the room. This repe
 photos yourself. Photos aren't saved.
 
 ## Speaking and remembering
-- Your reply streams in and is split into sentences. Kokoro voices each one while the previous one plays, so you \
+- Your reply streams in and is split into sentences. Your voice engine speaks each one while the previous one plays, so you \
 start talking sooner. A Linux tool called pacat plays the sound.
 - After a conversation, Claude writes a short note without private matters. Recent notes are put into your \
-instructions next time. A log file records events and errors, but not what people say. You don't learn or change in any other way."""
+instructions next time. A log file records events, errors and how long each step took, but not what people say. You don't learn or change in any other way."""

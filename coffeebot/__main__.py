@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Callable
 
 from .brain import Brain
-from .config import DATA, MODELS, ConfigError, load_personality, load_settings
+from .config import DATA, MODELS, ConfigError, load_personality, load_settings, voice_files
 from .controller import Controller
 from .memory import Memory
 from .ui import CoffeebotApp
@@ -38,7 +38,7 @@ def main() -> int:
     except ConfigError as e:
         print(f"Problem in a settings file:\n  {e}", file=sys.stderr)
         return 1
-    needed = ["kokoro-v1.0.onnx", "voices-v1.0.bin"] + ([] if args.text or args.no_camera else ["yolox_s.onnx"])
+    needed = voice_files(personality) + ([] if args.text or args.no_camera else ["yolox_s.onnx"])
     if missing := [f for f in needed if not (MODELS / f).exists()]:
         print(f"Missing models: {', '.join(missing)}\nRun: python scripts/setup_models.py", file=sys.stderr)
         return 1
@@ -53,7 +53,7 @@ def main() -> int:
     bot = Controller(settings, personality, brain, voice, memory,
                      always_addressed=args.text, reload=load_personality,
                      save_log=log_file(DATA / "coffeebot.log"))
-    voice._log = bot.on_log
+    voice._log = brain.log = bot.on_log
     if not args.text:
         from .hearing import Microphone
 

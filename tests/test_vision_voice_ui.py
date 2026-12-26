@@ -173,3 +173,29 @@ async def test_typing_mode(settings, personality, memory):
         started = time.monotonic()
         await pilot.press("ctrl+q")
         assert time.monotonic() - started < 5
+
+
+def test_reloading_can_switch_engine_and_voice(personality, monkeypatch):
+    loaded, log = [], []
+
+    def loader(engine):
+        def load(*what):
+            if "missing" in what:
+                raise OSError("no such voice")
+            loaded.append((engine, *what))
+            return lambda text, speed: np.zeros(10, np.float32)
+        return load
+
+    for engine in ("kokoro", "piper", "espeak"):
+        monkeypatch.setattr(f"coffeebot.voice._{engine}", loader(engine))
+    first = replace(personality, engine="kokoro", kokoro_model="full", kokoro_voice="am_onyx")
+    v = Voice(first, log=log.append)
+    for changes in ({}, {}, {"kokoro_voice": "bm_lewis"}, {"engine": "piper", "piper_voice": "p"},
+                    {"engine": "espeak", "espeak_voice": "e"}, {"engine": "espeak", "espeak_voice": "missing"},
+                    {"engine": "espeak", "espeak_voice": "missing"}):
+        v.personality = replace(first, **changes)
+        assert v.synthesise("Hi") is not None
+    assert loaded == [("kokoro", "full", "am_onyx"), ("kokoro", "full", "bm_lewis"), ("piper", "p"), ("espeak", "e")]
+    failures = [line for line in log if "failed" in line]
+    assert len(failures) == 1 and "keeping the one in use" in failures[0]
+    v.close()

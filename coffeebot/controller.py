@@ -58,6 +58,7 @@ class Controller:
         self.camera, self.microphone = camera, microphone
         self._always_addressed = always_addressed  # typed text doesn't need the name
         self._reload, self._clock, self._save_log = reload, clock, save_log
+        self._speech_ended: float | None = None  # when the latest thing heard stopped, if it was spoken
 
         self.state = "idle"
         self.paused = False
@@ -92,7 +93,7 @@ class Controller:
         self._post(self._saw, sight)
 
     def on_heard(self, text: str) -> None:
-        self._post(self._heard, text)
+        self._post(self._heard, text, self.microphone.speech_ended if self.microphone else None)
 
     def on_problem(self, device: str, message: str | None) -> None:
         self._post(self._problem, device, message)
@@ -180,6 +181,7 @@ class Controller:
         self.brain.personality = self.voice.personality = self.personality
         if self.microphone:
             self.microphone.name = self.personality.name
+        self._spawn(self.voice.load())  # in case the engine or voice changed
         self.note("personality reloaded, used from the next conversation")
 
     def find_machine(self) -> None:
@@ -216,9 +218,10 @@ class Controller:
         if self.talk and sight.person > 0:
             self.talk.seen_someone = True
 
-    def _heard(self, text: str) -> None:
+    def _heard(self, text: str, speech_ended: float | None = None) -> None:
         if self.paused:
             return
+        self._speech_ended = speech_ended
         if self.talk:
             self._hear_in_conversation(text)
         elif self._always_addressed or heard_name(
@@ -419,13 +422,13 @@ class Controller:
         if not talk or self._busy() or not talk.pending:
             return
         text, talk.pending = " ".join(talk.pending), []
-        self._start_turn(f"Heard: {text}", last=ending(text) == "goodbye")
+        self._start_turn(f"Heard: {text}", last=ending(text) == "goodbye", speech_ended=self._speech_ended)
 
-    def _start_turn(self, message: str, last: bool = False) -> None:
+    def _start_turn(self, message: str, last: bool = False, speech_ended: float | None = None) -> None:
         self._set_state("thinking")
-        self._turn = self._spawn(self._run_turn(self.talk, message, last))
+        self._turn = self._spawn(self._run_turn(self.talk, message, last, speech_ended))
 
-    async def _run_turn(self, talk: Talk, message: str, last: bool) -> None:
+    async def _run_turn(self, talk: Talk, message: str, last: bool, speech_ended: float | None) -> None:
         started = self._clock()
         caption: Caption | None = None
 
@@ -433,6 +436,9 @@ class Controller:
             nonlocal caption
             if caption is None:
                 self.note(f"first words after {self._clock() - started:.1f}s")
+                if speech_ended is not None:
+                    self.note(f"timing: total {self._clock() - speech_ended:.1f}s from the end of their speech to the "
+                              "first words")
                 caption = Caption(self.personality.name, sentence)
                 self.captions.append(caption)
             else:

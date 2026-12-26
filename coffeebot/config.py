@@ -14,6 +14,18 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 STATES = ("idle", "watching", "thinking", "speaking", "listening", "paused")
 
 
+# The kokoro_model setting in personality.ini, and the file in models/ for each choice.
+VOICE_MODELS = {
+    "full": "kokoro-v1.0.onnx",
+    "fp16": "kokoro-v1.0.fp16.onnx",
+    "int8": "kokoro-v1.0.int8.onnx",
+}
+
+KOKORO_VOICES = "voices-v1.0.bin"
+# A Piper voice: language, name, quality and, for voices with many speakers, which one.
+PIPER_VOICE = re.compile(r"(([a-z]{2}_[A-Z]{2})-(\w+)-(x_low|low|medium|high))(?:-speaker(\d+))?")
+
+
 class ConfigError(Exception):
     """A settings file is missing or has a bad value. The message is for the user."""
 
@@ -29,7 +41,12 @@ class Personality:
     reply_length: str
     face_excuse: str
     limits_excuse: str
-    voice: str
+    espeak_excuse: str
+    engine: str
+    kokoro_model: str
+    kokoro_voice: str
+    piper_voice: str
+    espeak_voice: str
     speed: float
     sighs: bool
     offline: str
@@ -138,7 +155,9 @@ class _Reader:
 
 def load_personality(path: Path = ROOT / "personality.ini") -> Personality:
     r = _Reader(path)
-    r.choice("voice", "engine", "kokoro", ("kokoro",))
+    piper_voice = r.text("voice", "piper_voice", "en_US-kusal-medium")
+    if not PIPER_VOICE.fullmatch(piper_voice):
+        raise r._bad("voice", "piper_voice", f"should look like en_US-kusal-medium, not {piper_voice!r}")
     aliases = r.text("identity", "aliases", "")
     return Personality(
         name=r.text("identity", "name", "coffeebot"),
@@ -150,12 +169,31 @@ def load_personality(path: Path = ROOT / "personality.ini") -> Personality:
         reply_length=r.text("personality", "reply_length", "short"),
         face_excuse=r.text("memory", "face_excuse"),
         limits_excuse=r.text("memory", "limits_excuse", "The programmers didn't want me to know any more."),
-        voice=r.text("voice", "voice", "am_onyx"),
+        espeak_excuse=r.text("memory", "espeak_excuse", ""),
+        engine=r.choice("voice", "engine", "kokoro", ("kokoro", "piper", "espeak")),
+        kokoro_model=r.choice("voice", "kokoro_model", "full", tuple(VOICE_MODELS)),
+        kokoro_voice=r.text("voice", "kokoro_voice", "am_onyx"),
+        piper_voice=piper_voice,
+        espeak_voice=r.text("voice", "espeak_voice", "en-us"),
         speed=r.number("voice", "speed", 0.9, 0.5, 2.0),
         sighs=r.yes_no("voice", "sighs", True),
         offline=r.text("canned", "offline", "I can't reach my brain right now."),
         status={s: r.text("status", s, s.upper()) for s in STATES},
     )
+
+
+def piper_file(voice: str) -> str:
+    """The file in models/ for a Piper voice. Its settings are beside it, with .json added."""
+    return f"piper-{PIPER_VOICE.fullmatch(voice)[1]}.onnx"
+
+
+def voice_files(p: Personality) -> list[str]:
+    """What the chosen engine needs in models/."""
+    if p.engine == "kokoro":
+        return [VOICE_MODELS[p.kokoro_model], KOKORO_VOICES]
+    if p.engine == "piper":
+        return [piper_file(p.piper_voice), piper_file(p.piper_voice) + ".json"]
+    return []  # eSpeak comes with its Python package
 
 
 def load_settings(path: Path = ROOT / "settings.ini") -> Settings:

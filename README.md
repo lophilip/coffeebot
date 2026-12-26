@@ -42,8 +42,9 @@ Type something and press Enter. It answers aloud with canned lines. Add `--mute`
 
 ## Settings
 
-- **`personality.ini`**: name, character, goal, voice, and the excuses for not remembering faces or
-  not knowing more about how it was built. Press R to apply.
+- **`personality.ini`**: name, character, goal, speech engine and voice, and the excuses for not remembering faces,
+  not knowing more about how it was built, or sounding like a robot. Press R to apply. The comments list every engine
+  and voice. Run `scripts/setup_models.py` after choosing a new Kokoro version or Piper voice.
 - **`settings.ini`**: devices, timing and models. Restart to apply.
 
 Things you may want to change:
@@ -79,7 +80,8 @@ Put the camera to the side of the Keurig, 1 to 3 meters away, and the speakerpho
 - **Saved in `data/memory.db`:** short notes on conversations, names people gave, daily counts and spend. Delete the
   file to make it forget.
 - **Saved in `data/coffeebot.log`:** the on-screen log: events and errors, never what people said. Look here if it
-  misbehaved overnight. It's capped at about 3 MB.
+  misbehaved overnight. It's capped at about 3 MB. If replies are slow, `grep timing: data/coffeebot.log` shows how
+  long each step took.
 
 Put up a note saying it listens and keeps notes on conversations.
 
@@ -93,8 +95,10 @@ It can answer a programmer's questions about its technology, files, hearing and 
 ```
 coffee_env/bin/pip install -r requirements-dev.txt
 coffee_env/bin/pytest -m "not models"   # seconds
-coffee_env/bin/pytest -m models         # uses the real speech models, plays nothing
+coffee_env/bin/pytest -m models         # minutes: every downloaded speech model in turn, plays nothing
 ```
+
+Speech models that aren't downloaded are skipped. To test just one, add for example `-k tiny.en`.
 
 `tests/test_scenarios.py` plays out whole visits and programmer questions offline, with a pretend Claude. It can't judge
 how good Claude's real answers are.
