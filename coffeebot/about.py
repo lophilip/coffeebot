@@ -56,6 +56,6 @@ photos yourself. Photos aren't saved.
 
 ## Speaking and remembering
 - Your reply streams in and is split into sentences. Your voice engine speaks each one while the previous one plays, so you \
-start talking sooner. A Linux tool called pacat plays the sound.
+start talking sooner. Your owner can also have long sentences split at commas. A Linux tool called pacat plays the sound.
 - After a conversation, Claude writes a short note without private matters. Recent notes are put into your \
 instructions next time. A log file records events, errors and how long each step took, but not what people say. You don't learn or change in any other way."""

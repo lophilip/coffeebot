@@ -65,6 +65,14 @@ def test_voice_model_can_be_chosen_or_left_out(tmp_path):
         load("kokoro_model = tiny\n")
 
 
+def test_splitting_is_off_unless_turned_on(tmp_path):
+    path = tmp_path / "personality.ini"
+    for line, expect in (("", False), ("split_long_sentences = no\n", False), ("split_long_sentences = false\n", False),
+                         ("split_long_sentences = yes\n", True), ("split_long_sentences = true\n", True)):
+        path.write_text(f"[personality]\ndescription = x\ngoal = y\n[memory]\nface_excuse = z\n[voice]\n{line}")
+        assert load_personality(path).split_long_sentences is expect
+
+
 def test_engine_and_voices(tmp_path):
     path = tmp_path / "personality.ini"
     base = "[personality]\ndescription = x\ngoal = y\n[memory]\nface_excuse = z\n[voice]\n"

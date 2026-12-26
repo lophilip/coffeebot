@@ -110,14 +110,16 @@ async def test_timing_is_logged_once_per_reply_without_the_words(brain):
 
 
 def test_sad_about_its_voice_only_with_espeak(settings, personality):
-    def prompt(**changes):
-        return system_prompt(replace(personality, **changes), settings, [], datetime(2026, 12, 26))
+    excuse = "I sound like a robot from the 1980s."  # not the owner's own, which may be blank
 
-    assert "1980s" in personality.espeak_excuse
-    sad = prompt(engine="espeak")
-    assert personality.espeak_excuse in sad and "surprises and saddens you" in sad
-    for quiet in (prompt(engine="kokoro"), prompt(engine="piper"), prompt(engine="espeak", espeak_excuse="")):
-        assert "downgrade" not in quiet and "1980s" not in quiet
+    def prompt(engine, espeak_excuse=excuse):
+        p = replace(personality, engine=engine, espeak_excuse=espeak_excuse)
+        return system_prompt(p, settings, [], datetime(2026, 12, 26))
+
+    sad = prompt("espeak")
+    assert excuse in sad and "surprises and saddens you" in sad
+    for quiet in (prompt("kokoro"), prompt("piper"), prompt("espeak", "")):
+        assert "This is a downgrade" not in quiet and excuse not in quiet
 
 
 async def test_it_knows_how_it_was_built(brain, server, settings, personality):

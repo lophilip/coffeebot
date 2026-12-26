@@ -48,6 +48,7 @@ class Personality:
     piper_voice: str
     espeak_voice: str
     speed: float
+    split_long_sentences: bool
     sighs: bool
     offline: str
     status: dict[str, str]
@@ -176,6 +177,7 @@ def load_personality(path: Path = ROOT / "personality.ini") -> Personality:
         piper_voice=piper_voice,
         espeak_voice=r.text("voice", "espeak_voice", "en-us"),
         speed=r.number("voice", "speed", 0.9, 0.5, 2.0),
+        split_long_sentences=r.yes_no("voice", "split_long_sentences", False),
         sighs=r.yes_no("voice", "sighs", True),
         offline=r.text("canned", "offline", "I can't reach my brain right now."),
         status={s: r.text("status", s, s.upper()) for s in STATES},

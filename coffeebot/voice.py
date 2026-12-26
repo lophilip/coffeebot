@@ -5,6 +5,7 @@ import asyncio
 import ctypes
 import functools
 import random
+import re
 import time
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
@@ -30,6 +31,30 @@ def make_sigh(seconds: float = 1.1, seed: int | None = None) -> np.ndarray:
     t = np.linspace(0, 1, n)
     breath *= np.minimum(t / 0.15, 1) * (1 - t) ** 1.5
     return (0.18 * breath / np.abs(breath).max()).astype(np.float32)
+
+
+_PAUSE = re.compile(r"(?<=[,;:—–])\s+|(?<=—)(?=\w)|\s+(?=[-–—]\s)")
+_JOINING_WORD = re.compile(r"\s+(?=(?:and|but|because|so|which|while|although|or)\s)", re.I)
+
+
+def split_long(text: str) -> list[str]:
+    """Split a long sentence where a speaker would pause.
+
+    The first part is short, so it's ready soon. Later parts are longer, as each is prepared while the last one plays.
+    """
+    parts, rest, shortest = [], text, 25  # characters: about 1.5 seconds of speech
+    while len(rest) > 60:
+        longest = 3 * shortest
+        places = [m for m in _PAUSE.finditer(rest) if m.start() >= shortest and len(rest) - m.end() >= 15]
+        if not places or places[0].start() > longest:  # no pause nearby, so settle for a word like "and"
+            words = [m for m in _JOINING_WORD.finditer(rest) if m.start() >= shortest and len(rest) - m.end() >= 15]
+            places = sorted(places + words, key=lambda m: m.start())
+        if not places:
+            break
+        parts.append(rest[:places[0].start()])
+        rest = rest[places[0].end():]
+        shortest = 40
+    return [*parts, rest]
 
 
 # Each engine is loaded by a function that returns another: text and speed in, sound at RATE out.
@@ -176,19 +201,23 @@ class Voice:
 
         async def prepare() -> None:
             try:
-                async for text in sentences:
-                    audio = None
-                    if not self.muted:
-                        audio = await loop.run_in_executor(self._worker, self.synthesise, text)
-                    ready.put_nowait((text, audio))
+                async for sentence in sentences:
+                    for text in split_long(sentence) if self.personality.split_long_sentences else [sentence]:
+                        audio = None
+                        if not self.muted:
+                            audio = await loop.run_in_executor(self._worker, self.synthesise, text)
+                        ready.put_nowait((text, audio))
             finally:
                 ready.put_nowait(None)
 
         task = asyncio.create_task(prepare())
         first = True
+        went_quiet: float | None = None
         try:
             while (item := await ready.get()) is not None:
                 text, audio = item
+                if went_quiet is not None and (gap := time.monotonic() - went_quiet) >= 0.1:
+                    self._log(f"timing: silent for {gap:.1f}s mid-reply, waiting for the next words")
                 on_sentence(text)  # before any sound, so the microphone is already off
                 if first and self.personality.sighs and random.random() < sigh_chance:
                     began = time.monotonic()
@@ -197,6 +226,7 @@ class Voice:
                 first = False
                 if audio is not None:
                     await self._play(audio)
+                    went_quiet = time.monotonic()
             await task  # re-raise anything that went wrong while generating
         finally:
             task.cancel()
