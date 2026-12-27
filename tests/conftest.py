@@ -6,7 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from coffeebot.brain import MachineLocation, Notes, Scene  # noqa: E402
-from coffeebot.config import ROOT, load_personality, load_settings  # noqa: E402
+from coffeebot.config import MODELS, ROOT, VOICE_MODELS, load_personality, load_settings  # noqa: E402
 from coffeebot.memory import Memory  # noqa: E402
 from coffeebot.vision import Sight  # noqa: E402
 
@@ -19,7 +19,7 @@ def personality():
 @pytest.fixture
 def settings():
     # Not the owner's settings.ini: it holds their real key and is theirs to tune.
-    return load_settings(ROOT / "settings.ini.example")
+    return load_settings(ROOT / "settings.ini.sample")
 
 
 @pytest.fixture
@@ -27,6 +27,42 @@ def memory():
     m = Memory(":memory:")
     yield m
     m.close()
+
+
+# Every faster-whisper model, without the second names "large" (large-v3) and "turbo" (large-v3-turbo).
+WHISPER_MODELS = (
+    "tiny.en", "tiny", "base.en", "base", "small.en", "small", "distil-small.en", "medium.en", "medium",
+    "distil-medium.en", "distil-large-v2", "distil-large-v3", "distil-large-v3.5", "large-v3-turbo", "large-v1",
+    "large-v2", "large-v3",
+)
+
+
+@pytest.fixture(scope="session", params=WHISPER_MODELS)
+def whisper(request):
+    """The name of each speech model in turn. Skips those not downloaded, in models/ or Hugging Face's cache."""
+    return downloaded_whisper(request.param)
+
+
+@pytest.fixture(params=VOICE_MODELS)
+def voice_model(request):
+    """Each version of the voice in turn. Skips those not downloaded."""
+    if not (MODELS / VOICE_MODELS[request.param]).exists():
+        pytest.skip(f"the {request.param} voice isn't downloaded")
+    return request.param
+
+
+def downloaded_whisper(name):
+    from faster_whisper import download_model
+
+    folder = MODELS / f"whisper-{name}"
+    if not folder.exists():
+        try:
+            folder = Path(download_model(name, local_files_only=True))
+        except Exception:
+            pytest.skip(f"{name} isn't downloaded")
+    if not (folder / "model.bin").exists():
+        pytest.skip(f"{name} is only partly downloaded")
+    return name
 
 
 class FakeConversation:
@@ -99,6 +135,7 @@ class FakeDevice:
     paused = False
     enabled = True
     busy = False
+    speech_ended = None
     level = 0.01
     name = ""
 

@@ -227,6 +227,7 @@ def test_what_it_says_about_itself_matches_the_code(settings):
     assert '"parec"' in inspect.getsource(hearing) and '"pacat"' in inspect.getsource(voice)
 
     names = {"anthropic": "Anthropic", "faster-whisper": "faster-whisper", "kokoro-onnx": "Kokoro",
+             "piper-tts": "Piper", "espeakng-loader": "eSpeak NG",
              "onnxruntime": "ONNX Runtime", "opencv-python-headless": "OpenCV", "numpy": "NumPy",
              "pydantic": "Pydantic", "textual": "Textual"}
     for line in (ROOT / "requirements.txt").read_text().split():
@@ -239,13 +240,11 @@ def test_what_it_says_about_itself_matches_the_code(settings):
 
 
 @pytest.mark.models
-def test_programmer_questions_are_heard_correctly(settings, personality):
+def test_programmer_questions_are_heard_correctly(whisper, settings, personality):
     """Each question is spoken by Kokoro and must survive Silero and Whisper."""
     from test_models import hear
 
-    if not (MODELS / f"whisper-{settings.cpu_model}").exists():
-        pytest.skip("run scripts/setup_models.py first")
-    ears = hearing.Transcriber(replace(settings, speech_device="cpu")), hearing.VoiceDetector()
+    ears = hearing.Transcriber(replace(settings, speech_device="cpu", cpu_model=whisper)), hearing.VoiceDetector()
     wrong = []
     for question in [q for q, _ in QUESTIONS] + ["What sorting algorithm do you use?"]:
         heard = hear(ears, personality, question)

@@ -3,15 +3,15 @@ from datetime import datetime
 
 import pytest
 
-from coffeebot.config import ROOT, ConfigError, load_personality, load_settings
+from coffeebot.config import ROOT, VOICE_MODELS, ConfigError, load_personality, load_settings, voice_files
 from coffeebot.memory import Memory
 
 
-EXAMPLE = ROOT / "settings.ini.example"
+SAMPLE = ROOT / "settings.ini.sample"
 
 
 def edited(tmp_path, file, old, new):
-    text = (EXAMPLE if file == "settings.ini" else ROOT / file).read_text()
+    text = (SAMPLE if file == "settings.ini" else ROOT / file).read_text()
     assert old in text
     path = tmp_path / file
     path.write_text(text.replace(old, new))
@@ -19,12 +19,12 @@ def edited(tmp_path, file, old, new):
 
 
 def test_defaults_match_what_was_agreed():
-    p, s = load_personality(), load_settings(EXAMPLE)
-    assert (p.name, p.voice, p.speed) == ("coffeebot", "am_onyx", 0.9)
+    p, s = load_personality(), load_settings(SAMPLE)
+    assert (p.name, p.speed) == ("coffeebot", 0.9)
     assert p.face_excuse == "Eguana is on a budget and couldn't afford a better computer."
     assert "\n" not in p.description and "degrading task" in p.description
     assert not s.require_coffee_machine and s.keurig_region is None
-    assert s.api_key is None  # the example is committed
+    assert s.api_key is None  # the sample is committed
 
 
 def test_linger_is_two_seconds_unless_set(tmp_path):
@@ -51,6 +51,51 @@ def test_sighs_can_be_on_or_off(tmp_path, value, expect):
 def test_bad_settings_name_the_problem(tmp_path, old, new, expect):
     with pytest.raises(ConfigError, match=expect):
         load_settings(edited(tmp_path, "settings.ini", old, new))
+
+
+def test_voice_model_can_be_chosen_or_left_out(tmp_path):
+    path = tmp_path / "personality.ini"
+
+    def load(line):
+        text, changed = re.subn(r"(?m)^kokoro_model =.*\n", line, (ROOT / "personality.ini").read_text())
+        assert changed == 1  # whichever one the owner has chosen
+        path.write_text(text)
+        return load_personality(path).kokoro_model
+
+    for choice in VOICE_MODELS:
+        assert load(f"kokoro_model = {choice}\n") == choice
+    assert load("") == "full"
+    with pytest.raises(ConfigError, match="should be one of full, fp16, int8"):
+        load("kokoro_model = tiny\n")
+
+
+def test_splitting_is_off_unless_turned_on(tmp_path):
+    path = tmp_path / "personality.ini"
+    for line, expect in (("", False), ("split_long_sentences = no\n", False), ("split_long_sentences = false\n", False),
+                         ("split_long_sentences = yes\n", True), ("split_long_sentences = true\n", True)):
+        path.write_text(f"[personality]\ndescription = x\ngoal = y\n[memory]\nface_excuse = z\n[voice]\n{line}")
+        assert load_personality(path).split_long_sentences is expect
+
+
+def test_engine_and_voices(tmp_path):
+    path = tmp_path / "personality.ini"
+    base = "[personality]\ndescription = x\ngoal = y\n[memory]\nface_excuse = z\n[voice]\n"
+
+    def load(lines=""):
+        path.write_text(base + lines)
+        return load_personality(path)
+
+    p = load()
+    assert (p.engine, p.kokoro_voice, p.piper_voice, p.espeak_voice) == (
+        "kokoro", "am_onyx", "en_US-kusal-medium", "en-us")
+    assert voice_files(p) == ["kokoro-v1.0.onnx", "voices-v1.0.bin"]
+    assert voice_files(load("engine = piper\npiper_voice = en_US-arctic-medium-speaker15\n")) == [
+        "piper-en_US-arctic-medium.onnx", "piper-en_US-arctic-medium.onnx.json"]
+    assert voice_files(load("engine = espeak\n")) == []
+    with pytest.raises(ConfigError, match="should be one of kokoro, piper, espeak"):
+        load("engine = parrot\n")
+    with pytest.raises(ConfigError, match="should look like en_US-kusal-medium"):
+        load("piper_voice = kusal\n")
 
 
 def test_url_and_api_key(tmp_path):
@@ -83,10 +128,16 @@ def test_missing_file(tmp_path):
         load_personality(tmp_path / "personality.ini")
 
 
-def test_missing_settings_say_what_to_copy(tmp_path):
-    (tmp_path / "settings.ini.example").write_text(EXAMPLE.read_text())
-    with pytest.raises(ConfigError, match="Copy settings.ini.example to settings.ini"):
-        load_settings(tmp_path / "settings.ini")
+def test_missing_personality_says_what_to_copy(tmp_path):
+    (tmp_path / "personality.ini.sample").touch()
+    with pytest.raises(ConfigError, match="Copy personality.ini.sample to personality.ini"):
+        load_personality(tmp_path / "personality.ini")
+
+
+def test_missing_settings_are_made_from_the_sample(tmp_path):
+    (tmp_path / "settings.ini.sample").write_text(SAMPLE.read_text())
+    assert load_settings(tmp_path / "settings.ini") == load_settings(SAMPLE)
+    assert (tmp_path / "settings.ini").read_text() == SAMPLE.read_text()
 
 
 def test_memory_survives_restart_and_totals_reset_daily(tmp_path):

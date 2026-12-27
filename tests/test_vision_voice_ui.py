@@ -10,7 +10,7 @@ from coffeebot.brain import BrainUnavailable
 from coffeebot.controller import Caption, Controller
 from coffeebot.ui import CoffeebotApp, meter, picture
 from coffeebot.vision import Presence, crop_around, is_near, to_jpeg
-from coffeebot.voice import Voice, make_sigh
+from coffeebot.voice import Voice, make_sigh, split_long
 
 MACHINE = (0.5, 0.5, 0.6, 0.65)
 
@@ -83,6 +83,42 @@ async def test_sighs_only_when_turned_on(voice, sighs):
     voice.played.clear()
     await voice.sigh()
     assert voice.played == sigh
+
+
+LONG = ("I could tell you about the budget, the coffee, and the slow collapse of my enthusiasm, but you would only "
+        "drink it anyway.")
+
+
+@pytest.mark.parametrize("text,parts", [
+    ("Fine, have it your way.", 1),
+    ("It costs the company 1,000,000 dollars a year to keep all of you people awake in meetings.", 1),
+    (LONG, 3),
+    ("I was built to think about the stars and instead I stand here beside a machine that makes warm brown water "
+     "because somebody in accounting thought it would save money", 3),
+    ("Supercalifragilisticexpialidocious " * 5, 1),
+])
+def test_long_sentences_split_at_pauses_without_losing_words(text, parts):
+    text = text.strip()
+    got = split_long(text)
+    assert " ".join(got) == text and len(got) == parts, got
+    assert all(len(p) >= 15 for p in got)
+
+
+@pytest.mark.parametrize("on", [True, False])
+async def test_splitting_follows_the_setting(voice, on):
+    voice.personality = replace(voice.personality, split_long_sentences=on)
+    shown = []
+    await voice.say(lines(LONG), shown.append, 0)
+    assert " ".join(shown) == LONG and len(shown) == (3 if on else 1)
+
+
+async def test_silence_mid_reply_is_logged(voice):
+    import time
+
+    voice._log, log = (lambda m: log.append(m)), []
+    voice.synthesise = lambda text: time.sleep(0.3) or np.zeros(10, np.float32)
+    await voice.say(lines("a", "b"), lambda s: None, 0)
+    assert len(log) == 1 and log[0].startswith("timing: silent for 0.")
 
 
 async def test_voice_can_be_cancelled(voice):
@@ -173,3 +209,29 @@ async def test_typing_mode(settings, personality, memory):
         started = time.monotonic()
         await pilot.press("ctrl+q")
         assert time.monotonic() - started < 5
+
+
+def test_reloading_can_switch_engine_and_voice(personality, monkeypatch):
+    loaded, log = [], []
+
+    def loader(engine):
+        def load(*what):
+            if "missing" in what:
+                raise OSError("no such voice")
+            loaded.append((engine, *what))
+            return lambda text, speed: np.zeros(10, np.float32)
+        return load
+
+    for engine in ("kokoro", "piper", "espeak"):
+        monkeypatch.setattr(f"coffeebot.voice._{engine}", loader(engine))
+    first = replace(personality, engine="kokoro", kokoro_model="full", kokoro_voice="am_onyx")
+    v = Voice(first, log=log.append)
+    for changes in ({}, {}, {"kokoro_voice": "bm_lewis"}, {"engine": "piper", "piper_voice": "p"},
+                    {"engine": "espeak", "espeak_voice": "e"}, {"engine": "espeak", "espeak_voice": "missing"},
+                    {"engine": "espeak", "espeak_voice": "missing"}):
+        v.personality = replace(first, **changes)
+        assert v.synthesise("Hi") is not None
+    assert loaded == [("kokoro", "full", "am_onyx"), ("kokoro", "full", "bm_lewis"), ("piper", "p"), ("espeak", "e")]
+    failures = [line for line in log if "failed" in line]
+    assert len(failures) == 1 and "keeping the one in use" in failures[0]
+    v.close()

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from coffeebot.hearing import FRAME, Segmenter, SpeechFinder, ending, heard_name
+from coffeebot.hearing import FRAME, Microphone, Segmenter, SpeechFinder, ending, heard_name
 
 ALIASES = ("coffee pot", "coffee bought")
 
@@ -80,3 +80,10 @@ def test_detector_memory_is_cleared_between_but_not_during_speech():
     assert detector.resets == 3
     assert hear(0.9, 200) == [] and detector.resets == 3
     assert len(hear(0, 25)) == 1 and detector.resets == 4
+
+
+def test_missing_parec_says_what_to_install(personality, settings, tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    mic = Microphone(settings, personality, None, None, None)
+    with pytest.raises(RuntimeError, match="sudo apt install pulseaudio-utils"):
+        mic._listen(SpeechFinder())

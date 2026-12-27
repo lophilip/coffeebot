@@ -1,11 +1,12 @@
 """Uses the real local models on generated speech and, if present, photos in tests/photos/. Plays nothing."""
+import re
 from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from coffeebot.config import MODELS, ROOT, load_settings
+from coffeebot.config import MODELS, ROOT, load_settings, piper_file
 from coffeebot.hearing import FRAME, RATE, Segmenter, SpeechFinder, Transcriber, VoiceDetector, heard_name
 from coffeebot.voice import Voice
 
@@ -13,11 +14,16 @@ pytestmark = pytest.mark.models
 
 
 @pytest.fixture(scope="module")
-def ears():
-    s = load_settings(ROOT / "settings.ini.example")
-    if not (MODELS / f"whisper-{s.cpu_model}").exists():
-        pytest.skip("run scripts/setup_models.py first")
-    return Transcriber(replace(s, speech_device="cpu")), VoiceDetector()
+def ears(whisper):
+    s = load_settings(ROOT / "settings.ini.sample")
+    return Transcriber(replace(s, speech_device="cpu", cpu_model=whisper)), VoiceDetector()
+
+
+def test_every_model_is_listed():
+    from conftest import WHISPER_MODELS
+    from faster_whisper import available_models
+
+    assert set(WHISPER_MODELS) == set(available_models()) - {"large", "turbo"}
 
 
 def hear(ears, personality, text, noise=0.0):
@@ -54,7 +60,7 @@ def test_ignores_ordinary_chatter_and_noise(ears, personality):
                for i in range(0, len(hiss) - FRAME, FRAME))
 
 
-def test_microphone_to_text_and_speaker(personality, settings, tmp_path, monkeypatch):
+def test_microphone_to_text_and_speaker(whisper, personality, settings, tmp_path, monkeypatch):
     """The real recording and playback code, with stand-ins for the system's audio programs."""
     import asyncio
     import os
@@ -62,8 +68,6 @@ def test_microphone_to_text_and_speaker(personality, settings, tmp_path, monkeyp
 
     from coffeebot.hearing import Microphone
 
-    if not (MODELS / f"whisper-{settings.cpu_model}").exists():
-        pytest.skip("run scripts/setup_models.py first")
     speech = Voice(personality).synthesise("Hello coffeebot, how is work?")
     speech = np.interp(np.arange(0, len(speech), 24000 / RATE), np.arange(len(speech)), speech)
     audio = np.concatenate([speech, np.zeros(RATE * 2)])
@@ -75,15 +79,20 @@ def test_microphone_to_text_and_speaker(personality, settings, tmp_path, monkeyp
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
 
     heard, problems, log = [], [], []
-    mic = Microphone(replace(settings, speech_device="cpu"), personality, heard.append, problems.append, log.append)
+    mic = Microphone(replace(settings, speech_device="cpu", cpu_model=whisper), personality, heard.append, problems.append, log.append)
     mic.start()
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + 90  # the large models are slow on a CPU
     while not heard and time.monotonic() < deadline:
         time.sleep(0.1)
     mic.stop()
     assert heard and "how is work" in heard[0].lower(), (heard, problems, log)
     assert heard_name(heard[0], personality.name, personality.aliases)
     assert problems[0] is None
+    timings = [line for line in log if line.startswith("timing: ")]
+    assert "of silence" in timings[0] and "Whisper took" in timings[1]
+    assert 0.5 < float(re.search(r"lasted ([-\d.]+)s", timings[0])[1]) < 4  # however fast the sound arrives
+    assert mic.speech_ended < time.monotonic() and not any("work" in line for line in timings)
+    print("\n".join(timings))
 
     async def line():
         yield "Fine."
@@ -92,6 +101,77 @@ def test_microphone_to_text_and_speaker(personality, settings, tmp_path, monkeyp
     asyncio.run(voice.say(line(), lambda s: None, sigh_chance=1))
     voice.close()
     assert len((tmp_path / "played.raw").read_bytes()) > 24000 * 2 * 0.2
+
+
+def understood(personality, settings, **changes):
+    """Speak a sentence with this engine and voice, then check a small speech model can make it out."""
+    from conftest import WHISPER_MODELS, downloaded_whisper
+
+    for name in WHISPER_MODELS:
+        try:
+            downloaded_whisper(name)
+            break
+        except pytest.skip.Exception:
+            continue
+    else:
+        pytest.skip("no speech model is downloaded")
+    log = []
+    voice = Voice(replace(personality, **changes), log=log.append)
+    audio = voice.synthesise("The meeting is on Monday morning.")
+    voice.close()
+    assert audio is not None, log
+    audio = np.interp(np.arange(0, len(audio), 24000 / RATE), np.arange(len(audio)), audio).astype(np.float32)
+    text = Transcriber(replace(settings, speech_device="cpu", cpu_model=name))(audio)
+    assert "monday morning" in text.lower(), text
+
+
+def test_every_kokoro_version_can_be_understood(voice_model, personality, settings):
+    understood(personality, settings, engine="kokoro", kokoro_model=voice_model)
+
+
+def test_chosen_piper_voice_can_be_understood(personality, settings):
+    if not (MODELS / piper_file(personality.piper_voice)).exists():
+        pytest.skip("run scripts/setup_models.py first")
+    understood(personality, settings, engine="piper")
+
+
+@pytest.mark.parametrize("voice", ["en-us", "en-gb"])
+def test_espeak_can_be_understood(voice, personality, settings):
+    understood(personality, settings, engine="espeak", espeak_voice=voice)
+
+
+def speaks(personality, **changes):
+    log = []
+    voice = Voice(replace(personality, **changes), log=log.append)
+    audio = voice.synthesise("Hello there, please drink less coffee.")
+    voice.close()
+    assert audio is not None and 1 < len(audio) / 24000 < 8 and np.abs(audio).max() > 0.02, (changes, log)
+
+
+def test_every_kokoro_voice_speaks(personality):
+    if not (MODELS / "kokoro-v1.0.onnx").exists():
+        pytest.skip("run scripts/setup_models.py first")
+    names = [v for v in np.load(MODELS / "voices-v1.0.bin").files if v[:3] in ("af_", "am_", "bf_", "bm_")]
+    assert len(names) == 28
+    for name in names:
+        speaks(personality, engine="kokoro", kokoro_model="full", kokoro_voice=name)
+
+
+def test_every_downloaded_piper_voice_speaks(personality):
+    names = [f.name[len("piper-"):-len(".onnx")] for f in MODELS.glob("piper-*.onnx")]
+    if not names:
+        pytest.skip("run scripts/setup_models.py first")
+    for name in names:
+        speaks(personality, engine="piper", piper_voice=name)
+
+
+def test_every_espeak_voice_speaks(personality):
+    import espeakng_loader
+
+    characters = [f.name for f in Path(espeakng_loader.get_data_path(), "voices", "!v").iterdir()]
+    assert len(characters) > 100
+    for name in ("en-us", "en-gb", *(f"en-us+{c}" for c in characters)):
+        speaks(personality, engine="espeak", espeak_voice=name)
 
 
 def test_steady_noise_does_not_deafen_it(personality):

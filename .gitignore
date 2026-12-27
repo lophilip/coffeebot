@@ -5,4 +5,5 @@ models/
 data/
 .env
 *.log
+settings.ini.bak
 settings.ini

@@ -2,12 +2,13 @@
 import base64
 import json
 from dataclasses import replace
+from datetime import datetime
 
 import anthropic
 import httpx2
 import pytest
 
-from coffeebot.brain import Brain, BrainUnavailable, clean_for_speech, sentences
+from coffeebot.brain import Brain, BrainUnavailable, clean_for_speech, sentences, system_prompt
 from coffeebot.config import ROOT
 
 
@@ -98,6 +99,27 @@ async def test_conversation_request_and_history(brain, server, memory):
     assert assistant["content"][0]["type"] == "thinking" and assistant["content"][0]["signature"] == "SIG"
     # 2 x (1000 input at $4 + 100 output at $20) per million
     assert memory.today("usd") == pytest.approx(2 * 0.006)
+
+
+async def test_timing_is_logged_once_per_reply_without_the_words(brain):
+    log = []
+    brain.log = log.append
+    await say(brain.start_conversation(), "Heard: my secret")
+    assert len(log) == 1 and log[0].startswith("timing: Claude: ")
+    assert "secret" not in log[0] and "Please" not in log[0]
+
+
+def test_sad_about_its_voice_only_with_espeak(settings, personality):
+    excuse = "I sound like a robot from the 1980s."  # not the owner's own, which may be blank
+
+    def prompt(engine, espeak_excuse=excuse):
+        p = replace(personality, engine=engine, espeak_excuse=espeak_excuse)
+        return system_prompt(p, settings, [], datetime(2026, 12, 26))
+
+    sad = prompt("espeak")
+    assert excuse in sad and "surprises and saddens you" in sad
+    for quiet in (prompt("kokoro"), prompt("piper"), prompt("espeak", "")):
+        assert "This is a downgrade" not in quiet and excuse not in quiet
 
 
 async def test_it_knows_how_it_was_built(brain, server, settings, personality):

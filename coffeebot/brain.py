@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import base64
 import re
+import time
 from collections.abc import AsyncIterator
 from datetime import datetime
-from typing import Literal
+from typing import Callable, Literal
 
 import anthropic
 from pydantic import BaseModel, Field, ValidationError
@@ -48,6 +49,17 @@ class Notes(BaseModel):
     gave_up_coffee: bool = Field(description="True only if someone clearly decided not to have a coffee.")
 
 
+ENGINES = {"kokoro": "Kokoro", "piper": "Piper", "espeak": "eSpeak"}
+
+
+def _about_voice(p: Personality) -> str:
+    text = f"- Your voice comes from {ENGINES[p.engine]}."
+    if p.engine == "espeak" and p.espeak_excuse:
+        text += (" This is a downgrade, and it surprises and saddens you. Say so briefly, in your own words, the first "
+                 f"time you speak in a conversation, then only if someone brings up your voice: {p.espeak_excuse}")
+    return text
+
+
 def system_prompt(p: Personality, s: Settings, notes: list[str], now: datetime) -> str:
     remembered = "\n".join(f"- {n}" for n in notes) or "- Nothing yet."
     return f"""You are {p.name}, a voice assistant standing next to a Keurig coffee machine in a small office. \
@@ -75,6 +87,7 @@ age, accent or other personal traits.
 this reason: {p.face_excuse}
 - You do remember past conversations through the notes below. Once someone gives their name in this conversation, \
 you may use notes about that name. Until then, don't guess who they are.
+{_about_voice(p)}
 - Speech recognition makes mistakes. If something is garbled, make a reasonable guess or ask.
 - Messages starting with [Camera] or [System] describe the situation. Everything after "Heard:" is speech.
 
@@ -165,6 +178,9 @@ class Conversation:
         """
         b = self._brain
         turn = {"role": "user", "content": message}
+        sent = time.monotonic()
+        first_text: float | None = None
+        timed = False
         try:
             async with b.client.beta.messages.stream(
                 model=b.settings.chat_model,
@@ -176,7 +192,21 @@ class Conversation:
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",
             ) as stream:
-                async for sentence in sentences(stream.text_stream):
+                accepted = time.monotonic()
+
+                async def text() -> AsyncIterator[str]:
+                    nonlocal first_text
+                    async for chunk in stream.text_stream:
+                        if first_text is None:
+                            first_text = time.monotonic()
+                        yield chunk
+
+                async for sentence in sentences(text()):
+                    if not timed:
+                        timed = True
+                        b.log(f"timing: Claude: {accepted - sent:.1f}s to send and be accepted, "
+                              f"{first_text - accepted:.1f}s until the first text, "
+                              f"{time.monotonic() - first_text:.1f}s to finish the first sentence")
                     yield sentence
                 final = await stream.get_final_message()
         except (anthropic.AnthropicError, TypeError) as e:
@@ -194,6 +224,7 @@ class Brain:
         self.settings = settings
         self.memory = memory
         self._client = client
+        self.log: Callable[[str], None] = lambda _: None
 
     @property
     def client(self):

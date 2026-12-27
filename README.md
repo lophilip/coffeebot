@@ -9,7 +9,6 @@ Say its name ("coffeebot") to talk to it at any time.
 
 ```
 cd ~/coffee_bot
-cp -n settings.ini.example settings.ini   # first time only
 coffee_env/bin/python -m coffeebot --text --demo
 ```
 
@@ -21,8 +20,9 @@ Type something and press Enter. It answers aloud with canned lines. Add `--mute`
    organization. This choice can't be changed without contacting support.
 2. Create a key in that organization's Claude Console. In `settings.ini`, under `[ai]`, paste it after
    `api_key =`. `url` says where the models are; the default is Anthropic's. Another provider works if it accepts
-   Anthropic's Messages API: set its `url`, `api_key` and model names. Git ignores `settings.ini`, so the key stays
-   on this computer. Don't put it in `settings.ini.example`.
+   Anthropic's Messages API: set its `url`, `api_key` and model names. `settings.ini` is made from
+   `settings.ini.sample` on first run and git ignores it, so the key stays on this computer. Don't put it in
+   `settings.ini.sample`.
 3. Test the devices: `coffee_env/bin/python scripts/check_devices.py --claude`
    (takes a picture, records three seconds and plays them back, and makes one tiny API call)
 4. Start it: `coffee_env/bin/python -m coffeebot`
@@ -44,10 +44,11 @@ Type something and press Enter. It answers aloud with canned lines. Add `--mute`
 
 ## Settings
 
-- **`personality.ini`**: name, character, goal, voice, and the excuses for not remembering faces or
-  not knowing more about how it was built. Press R to apply.
-- **`settings.ini`**: devices, timing, models and your key. Restart to apply. It's yours alone: git ignores it, and
-  `settings.ini.example` is the shared copy to start from.
+- **`personality.ini`**: name, character, goal, speech engine and voice, and the excuses for not remembering faces,
+  not knowing more about how it was built, or sounding like a robot. Press R to apply. The comments list every engine
+  and voice. Run `scripts/setup_models.py` after choosing a new Kokoro version or Piper voice.
+- **`settings.ini`**: devices, timing, models and your key. Restart to apply. It's yours alone: git ignores it.
+- **`settings.ini.sample`**: the shared copy that new `settings.ini` files start from.
 
 Things you may want to change:
 
@@ -58,10 +59,10 @@ Things you may want to change:
 
 ## Setting it up on gaming2
 
-Copy the folder without `coffee_env`. If you use `git clone` instead, also copy `settings.ini.example` to `settings.ini`.
-Then:
+Copy the folder without `coffee_env`, or use `git clone` and fill in the `settings.ini` made on first run. Then:
 
 ```
+sudo apt install pulseaudio-utils    # parec and pacat, for recording and playing sound; also needed with PipeWire
 python3 -m venv coffee_env
 coffee_env/bin/pip install -r requirements-gpu.txt
 coffee_env/bin/python scripts/setup_models.py
@@ -82,7 +83,8 @@ Put the camera to the side of the Keurig, 1 to 3 meters away, and the speakerpho
 - **Saved in `data/memory.db`:** short notes on conversations, names people gave, daily counts and spend. Delete the
   file to make it forget.
 - **Saved in `data/coffeebot.log`:** the on-screen log: events and errors, never what people said. Look here if it
-  misbehaved overnight. It's capped at about 3 MB.
+  misbehaved overnight. It's capped at about 3 MB. If replies are slow, `grep timing: data/coffeebot.log` shows how
+  long each step took.
 
 Put up a note saying it listens and keeps notes on conversations.
 
@@ -96,8 +98,10 @@ It can answer a programmer's questions about its technology, files, hearing and 
 ```
 coffee_env/bin/pip install -r requirements-dev.txt
 coffee_env/bin/pytest -m "not models"   # seconds
-coffee_env/bin/pytest -m models         # uses the real speech models, plays nothing
+coffee_env/bin/pytest -m models         # minutes: every downloaded speech model in turn, plays nothing
 ```
+
+Speech models that aren't downloaded are skipped. To test just one, add for example `-k tiny.en`.
 
 `tests/test_scenarios.py` plays out whole visits and programmer questions offline, with a pretend Claude. It can't judge
 how good Claude's real answers are.

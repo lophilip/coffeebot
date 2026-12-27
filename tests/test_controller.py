@@ -291,3 +291,10 @@ async def test_log_file_keeps_events_but_not_speech(settings, personality, memor
     assert "speech ignored (no name heard)" in saved and "heard my name" in saved
     assert "secret" not in saved and "Whatever" not in saved
     assert len(saved.splitlines()) == len(bot.log)
+
+
+async def test_total_delay_counts_from_the_end_of_speech(world):
+    w = world()
+    w.bot._heard("hey coffeebot", w.now - 3)
+    await w.settle()
+    assert w.logged("timing: total 3.0s from the end of their speech")
