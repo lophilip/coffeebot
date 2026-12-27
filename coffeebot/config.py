@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import configparser
 import re
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -199,6 +200,9 @@ def voice_files(p: Personality) -> list[str]:
 
 
 def load_settings(path: Path = ROOT / "settings.ini") -> Settings:
+    example = path.with_name("settings.example.ini")
+    if not path.exists() and example.exists():
+        shutil.copyfile(example, path)  # settings.ini is yours and stays out of git
     r = _Reader(path)
     return Settings(
         camera=r.text("camera", "device", "0"),

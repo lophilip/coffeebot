@@ -8,7 +8,8 @@ from coffeebot.memory import Memory
 
 
 def edited(tmp_path, file, old, new):
-    text = re.sub(r"(?m)^(api_key) =.*$", r"\1 =", (ROOT / file).read_text())  # leave any real key behind
+    source = ROOT / ("settings.example.ini" if file == "settings.ini" else file)
+    text = re.sub(r"(?m)^(api_key) =.*$", r"\1 =", source.read_text())  # leave any real key behind
     assert old in text
     path = tmp_path / file
     path.write_text(text.replace(old, new))
