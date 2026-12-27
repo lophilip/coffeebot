@@ -200,7 +200,7 @@ def voice_files(p: Personality) -> list[str]:
 
 
 def load_settings(path: Path = ROOT / "settings.ini") -> Settings:
-    example = path.with_name("settings.example.ini")
+    example = path.with_name("settings.ini.sample")
     if not path.exists() and example.exists():
         shutil.copyfile(example, path)  # settings.ini is yours and stays out of git
     r = _Reader(path)

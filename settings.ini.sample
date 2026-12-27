@@ -3,7 +3,7 @@
 [camera]
 ; Camera number (0, 1, ...) or the path of a video file.
 ; Laptop webcam:
- device = 0
+device = 0
 ; USB webcam (AVerMedia PW513), by its permanent name:
 ;device = /dev/v4l/by-id/usb-AVerMedia_Information_Inc._AVerMedia_PW513_5203719000212-video-index0
 width = 1280
@@ -31,7 +31,7 @@ speaker =
 ;   Multilingual (the bot only listens for English, so prefer the .en ones): tiny, base, small, medium
 device = auto
 gpu_model = distil-large-v3
-cpu_model = small.en
+cpu_model = tiny.en
 name_match = 0.85
 
 [ai]
