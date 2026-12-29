@@ -1,6 +1,7 @@
 """The one terminal screen: camera, conversation, stats and log."""
 from __future__ import annotations
 
+import textwrap
 import time
 
 import cv2
@@ -240,4 +241,16 @@ class CoffeebotApp(App):
             text.append(f"{value}\n")
         for problem in bot.problems.values():
             text.append(f"! {problem}\n", "red")
+        # Last, so a long description can't push anything else out of the box.
+        if bot.camera:
+            seen = [("sees", scene.description.strip() if scene else "")]
+            if scene and scene.room.strip():
+                seen.append(("room", scene.room))
+            width = max(self.query_one("#stats").size.width, 25)
+            indent = " " * 15
+            for label, value in seen:
+                lines = textwrap.wrap(value, width, initial_indent=indent, subsequent_indent=indent)
+                text.append(f"{label:<15}", "grey62")
+                text.append("\n".join(lines).strip() or "-")
+                text.append("\n")
         return text

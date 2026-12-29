@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from conftest import FakeBrain, FakeDevice, FakeVoice, sight
 
-from coffeebot.brain import BrainUnavailable
+from coffeebot.brain import BrainUnavailable, Scene
 from coffeebot.controller import Caption, Controller
 from coffeebot.ui import CoffeebotApp, meter, picture
 from coffeebot.vision import Presence, crop_around, is_near, to_jpeg
@@ -192,6 +192,31 @@ async def test_screen_shows_photos_sent(settings, personality, memory):
             panel = app.query_one(f"#photo-{kind}")
             assert "PHOTO SENT" in str(panel.border_title) and panel.border_subtitle == "coffee check"
             assert "none sent yet" not in str(panel.render())
+        await pilot.press("q")
+        await pilot.pause(0.2)
+
+
+async def test_stats_show_what_claude_sees(settings, personality, memory):
+    bot = Controller(settings, personality, FakeBrain(), FakeVoice(), memory, FakeDevice(), FakeDevice())
+    app = CoffeebotApp(bot)
+    async with app.run_test(size=(120, 40)) as pilot:
+        def stats():
+            app.refresh_screen()
+            return str(app.query_one("#stats").render())
+
+        await pilot.pause(0.3)
+        assert "sees           -" in stats() and "room " not in stats()
+        bot.scene = Scene(making_coffee="yes", holding_mug=True, room="A whiteboard [covered] in diagrams.",
+                          description="Loading a pod into the machine while holding a large mug.")
+        shown = stats()
+        assert "Loading a pod into the machine while holding a large mug." in " ".join(shown.split())
+        assert "A whiteboard [covered] in diagrams." in " ".join(shown.split())
+        width = app.query_one("#stats").size.width
+        assert all(len(line) <= width for line in shown.splitlines())
+        bot.scene = bot.scene.model_copy(update={"room": " "})
+        assert "room " not in stats()
+        bot.scene = None
+        assert "sees           -" in stats() and "Loading" not in stats()
         await pilot.press("q")
         await pilot.pause(0.2)
 
